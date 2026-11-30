@@ -34,7 +34,8 @@ function dataUrl(blob: Blob): Promise<string> {
  */
 export function joinRef(from: string, url: string): string {
   if (url.startsWith('/')) return url;
-  const parts = from.split('/').slice(0, -1);
+  // The folder of `from`: its own query or fragment ("main.css?v=2026/11") is not part of the path.
+  const parts = from.split(/[?#]/)[0].split('/').slice(0, -1);
   for (const seg of url.split('/')) {
     if (seg === '.' || seg === '') continue;
     if (seg === '..' && parts.length && parts[parts.length - 1] !== '..') parts.pop();
@@ -70,7 +71,7 @@ function helperScript(scrollY: number, fragment: string): string {
   return `(function () {
   var post = function (m) { parent.postMessage(m, '*'); };
   addEventListener('click', function (e) {
-    var a = e.target && e.target.closest ? e.target.closest('a[href]') : null;
+    var a = e.target && e.target.closest ? e.target.closest('a[href], area[href]') : null;
     if (!a || e.defaultPrevented || e.button !== 0) return;
     var href = a.getAttribute('href');
     if (!href || href.charAt(0) === '#' || /^javascript:/i.test(href)) return;

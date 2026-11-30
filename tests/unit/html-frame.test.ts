@@ -16,6 +16,7 @@ describe('prepareHtml', () => {
     const doc = parse(out);
     expect(doc.head.firstElementChild!.tagName).toBe('SCRIPT');
     expect(doc.head.firstElementChild!.textContent).toContain("type: 'mdb-open'");
+    expect(doc.head.firstElementChild!.textContent).toContain("closest('a[href], area[href]')"); // image maps too
     expect(doc.title).toBe('T');
     expect(doc.body.textContent).toBe('x');
   });
@@ -150,5 +151,7 @@ describe('joinRef', () => {
     expect(joinRef('index.html', '../up.png')).toBe('../up.png');
     expect(joinRef('a.css', '../../x.png')).toBe('../../x.png');
     expect(joinRef('css/a.css', '/img/logo.png')).toBe('/img/logo.png'); // root-relative: the folder's root
+    expect(joinRef('css/main.css?v=2026/11', 'image.png')).toBe('css/image.png');
+    expect(joinRef('css/main.css#x/y', 'image.png')).toBe('css/image.png');
   });
 });
