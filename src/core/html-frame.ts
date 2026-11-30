@@ -55,7 +55,9 @@ async function replaceAsync(text: string, re: RegExp, fn: (...m: string[]) => Pr
   return text.replace(re, () => done[i++]);
 }
 
-const CSS_IMPORT = /@import\s+(?:url\(\s*)?(["']?)([^"')\s;]+)\1\s*\)?([^;]*);/gi;
+/** @import url(…) / url("…") / "…" (a quoted path keeps its spaces), then its media list. */
+const CSS_IMPORT =
+  /@import\s+(?:url\(\s*(?:(["'])((?:(?!\1)[^\\]|\\.)*)\1|([^"'()\s]*))\s*\)|(["'])((?:(?!\4)[^\\]|\\.)*)\4)([^;]*);/gi;
 /** url("…") / url('…') (anything but that quote inside, parentheses too) or an unquoted url(…). */
 const CSS_URL = /url\(\s*(?:(["'])((?:(?!\1)[^\\]|\\.)*)\1|([^"'()\s]*))\s*\)/gi;
 
@@ -65,12 +67,21 @@ const scriptLiteral = (value: string) => JSON.stringify(value).replace(/</g, '\\
 /**
  * Runs first in the document: relative links go to the viewer (it opens the folder's documents),
  * other links open in a new tab, and the scroll position is reported so a re-render (auto-reload)
- * can come back to it. It listens on window, after the document's own click handlers: a link one
- * of them handles (preventDefault) is left to it. `fragment` is the "#…" of the link that opened it.
+ * can come back to it. A link the document handles itself (preventDefault, in any of its click
+ * handlers, also the window ones that run after this one) is left to it: the navigation of a
+ * relative link is always stopped (in the frame it would go to the viewer's server), and the link
+ * is handed to the viewer once the click has been dispatched, unless the document cancelled it.
+ * `fragment` is the "#…" of the link that opened it.
  */
 function helperScript(scrollY: number, fragment: string): string {
   return `(function () {
   var post = function (m) { parent.postMessage(m, '*'); };
+  var cancel = Event.prototype.preventDefault;
+  var byPage = typeof WeakSet === 'function' ? new WeakSet() : null;
+  Event.prototype.preventDefault = function () {
+    if (byPage) byPage.add(this);
+    return cancel.call(this);
+  };
   addEventListener('click', function (e) {
     var a = e.target && e.target.closest ? e.target.closest('a[href], area[href]') : null;
     if (!a || e.defaultPrevented || e.button !== 0) return;
@@ -81,8 +92,10 @@ function helperScript(scrollY: number, fragment: string): string {
       a.rel = 'noopener noreferrer';
       return;
     }
-    e.preventDefault();
-    post({ type: 'mdb-open', href: href });
+    cancel.call(e);
+    setTimeout(function () {
+      if (!byPage || !byPage.has(e)) post({ type: 'mdb-open', href: href });
+    }, 0);
   });
   var timer;
   addEventListener('scroll', function () {
@@ -144,8 +157,9 @@ export async function prepareHtml(
 
   /** Stylesheet text with its relative url()s and @imports inlined; `from` is the file it is in. */
   const css = async (text: string, from: string, depth = 0): Promise<string> => {
-    const imported = await replaceAsync(text, CSS_IMPORT, async (whole, _q, url, media) => {
-      if (depth >= MAX_IMPORT_DEPTH || !isRelativeRef(url)) return whole;
+    const imported = await replaceAsync(text, CSS_IMPORT, async (whole, _q, urlQuoted, urlBare, _q2, quoted, media) => {
+      const url = urlQuoted || urlBare || quoted;
+      if (depth >= MAX_IMPORT_DEPTH || !url || !isRelativeRef(url)) return whole;
       const ref = joinRef(from, url);
       const blob = await get(ref);
       if (!blob) return whole;

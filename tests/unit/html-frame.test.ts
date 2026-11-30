@@ -112,6 +112,22 @@ describe('prepareHtml', () => {
     expect(doc.querySelector('i')!.getAttribute('style')).toBe('background: url("data:image/png;base64,AQ==")');
   });
 
+  it('follows quoted @imports with spaces, in both the string and the url() form', async () => {
+    const files: Record<string, Blob> = {
+      'main.css': new Blob(['@import "theme dark.css"; @import url("parts/base a.css") print;']),
+      'theme dark.css': new Blob(['h1 { color: red }']),
+      'parts/base a.css': new Blob(['p { background: url(x.png) }']),
+      'parts/x.png': new Blob([new Uint8Array([1])], { type: 'image/png' }),
+    };
+    const out = await prepareHtml('<link rel="stylesheet" href="main.css">', async (ref) => files[ref] ?? null);
+    const main = atob(parse(out).querySelector('link')!.getAttribute('href')!.split(',')[1]);
+    const imports = Array.from(main.matchAll(/@import url\("data:text\/css;base64,([^"]+)"\)( print)?;/g), (m) => [atob(m[1]), m[2] ?? '']);
+    expect(imports).toEqual([
+      ['h1 { color: red }', ''],
+      ['p { background: url("data:image/png;base64,AQ==") }', ' print'], // the nested asset, relative to the imported file
+    ]);
+  });
+
   it('reads quoted CSS urls with parentheses or the other quote in them', async () => {
     const png = new Blob([new Uint8Array([1])], { type: 'image/png' });
     const names = ['img/photo(1).png', "img/it's.png", 'img/say "hi".png'];

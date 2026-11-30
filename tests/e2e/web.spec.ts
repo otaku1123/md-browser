@@ -493,11 +493,13 @@ test('shows an HTML document of the folder in a sandboxed frame, with its script
     '<!doctype html><html><head><title>Report</title><link rel="stylesheet" href="report.css"><script defer src="report.js"></script></head><body>',
     '<h1>Report</h1><p id="ran">not run</p><p id="isolated"></p><p id="deferred"></p>',
     '<img id="img" src="../img/diagram.svg" alt="diagram">',
-    '<a id="back" href="../README.md">back</a>',
+    '<a id="back" href="../README.md">back</a><a id="spa" href="other.html">spa</a><p id="routed"></p>',
     '<script>',
     "document.getElementById('ran').textContent = 'ran';",
     "var r = []; try { parent.document.title; r.push('parent'); } catch (e) {} try { localStorage.length; r.push('storage'); } catch (e) {}",
     "document.getElementById('isolated').textContent = r.length ? 'reached ' + r.join(',') : 'isolated';",
+    // A router of its own, on window: the viewer must leave this link to it.
+    "addEventListener('click', function (e) { if (e.target.id === 'spa') { e.preventDefault(); document.getElementById('routed').textContent = 'routed'; } });",
     '</script></body></html>',
   ].join('\n');
   await page.evaluate(async (text) => {
@@ -527,6 +529,13 @@ test('shows an HTML document of the folder in a sandboxed frame, with its script
     await (window as unknown as { __writeFile(rel: string, text: string): Promise<void> }).__writeFile('docs/report.html', text);
   }, html.replace('<h1>Report</h1>', '<h1>Report v2</h1>'));
   await expect(frame.locator('h1')).toHaveText('Report v2');
+
+  // A link the document's own (window) click handler takes stays in the document.
+  await frame.locator('#spa').click();
+  await expect(frame.locator('#routed')).toHaveText('routed');
+  await page.waitForTimeout(200);
+  await expect(page.locator('iframe.html-frame')).toHaveCount(1);
+  await expect(page.locator('#mdb-status')).not.toHaveClass(/error/); // no "link not found" for other.html
 
   // A relative link in the frame opens the folder's document in the viewer.
   await frame.locator('#back').click();
