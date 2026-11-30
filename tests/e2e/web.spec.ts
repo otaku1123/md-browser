@@ -485,6 +485,70 @@ test('moves through the file sidebar with the keyboard', async ({ page }) => {
   await expect(docsFolder).toHaveJSProperty('open', true);
 });
 
+// #224: HTML documents in the folder are listed and shown as they are, scripts included, in a
+// sandboxed frame that can't reach the viewer.
+test('shows an HTML document of the folder in a sandboxed frame, with its scripts and relative files', async ({ page }) => {
+  await openSampleFolder(page);
+  const html = [
+    '<!doctype html><html><head><title>Report</title><link rel="stylesheet" href="report.css"></head><body>',
+    '<h1>Report</h1><p id="ran">not run</p><p id="isolated"></p>',
+    '<img id="img" src="../img/diagram.svg" alt="diagram">',
+    '<a id="back" href="../README.md">back</a>',
+    '<script>',
+    "document.getElementById('ran').textContent = 'ran';",
+    "var r = []; try { parent.document.title; r.push('parent'); } catch (e) {} try { localStorage.length; r.push('storage'); } catch (e) {}",
+    "document.getElementById('isolated').textContent = r.length ? 'reached ' + r.join(',') : 'isolated';",
+    '</script></body></html>',
+  ].join('\n');
+  await page.evaluate(async (text) => {
+    const w = window as unknown as { __writeFile(rel: string, text: string): Promise<void> };
+    await w.__writeFile('docs/report.css', 'h1 { color: rgb(0, 128, 0); }');
+    await w.__writeFile('docs/report.html', text);
+    window.dispatchEvent(new Event('focus'));
+  }, html);
+  await page.locator('#mdb-files details[data-dir="docs"] summary').click();
+  await page.locator('#mdb-files').getByRole('button', { name: 'report.html', exact: true }).click();
+
+  const frame = page.frameLocator('iframe.html-frame');
+  await expect(frame.locator('h1')).toHaveText('Report');
+  await expect(frame.locator('#ran')).toHaveText('ran');
+  await expect(frame.locator('#isolated')).toHaveText('isolated');
+  await expect(frame.locator('h1')).toHaveCSS('color', 'rgb(0, 128, 0)'); // the relative stylesheet, inlined
+  await expect.poll(() => frame.locator('#img').evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
+  await expect(page.locator('iframe.html-frame')).toHaveAttribute('sandbox', /allow-scripts/);
+  await expect(page.locator('iframe.html-frame')).not.toHaveAttribute('sandbox', /allow-same-origin/);
+  await expect(page).toHaveTitle(/^report\.html/);
+
+  // Auto-reload: a saved change shows up.
+  await page.evaluate(async (text) => {
+    await (window as unknown as { __writeFile(rel: string, text: string): Promise<void> }).__writeFile('docs/report.html', text);
+  }, html.replace('<h1>Report</h1>', '<h1>Report v2</h1>'));
+  await expect(frame.locator('h1')).toHaveText('Report v2');
+
+  // A relative link in the frame opens the folder's document in the viewer.
+  await frame.locator('#back').click();
+  await expect(page.locator('.markdown-body h1')).toHaveText('MD Browser サンプル');
+  await expect(page.locator('iframe.html-frame')).toHaveCount(0);
+});
+
+// The frame page only takes a document inside the viewer's sandboxed iframe: opened on its own or
+// framed without the sandbox it would share the viewer's origin (its storage and folder handles).
+test('the HTML frame page ignores documents outside the sandbox', async ({ page }) => {
+  await page.goto('/html-frame.html');
+  const ran = await page.evaluate(async () => {
+    const frame = document.createElement('iframe');
+    frame.src = '/html-frame.html'; // same origin, no sandbox
+    document.body.append(frame);
+    await new Promise((r) => frame.addEventListener('load', r, { once: true }));
+    const html = '<p id="x">written</p><script>parent.__ran = true</script>';
+    window.postMessage({ type: 'mdb-html', html }, '*');
+    frame.contentWindow!.postMessage({ type: 'mdb-html', html }, '*');
+    await new Promise((r) => setTimeout(r, 300));
+    return { top: !!document.getElementById('x'), framed: !!frame.contentDocument!.getElementById('x'), script: !!(window as { __ran?: boolean }).__ran };
+  });
+  expect(ran).toEqual({ top: false, framed: false, script: false });
+});
+
 // #109: files added outside show up when the user comes back to the tab, on the same document.
 test('lists the folder again when the user comes back to the tab', async ({ page }) => {
   await openSampleFolder(page);

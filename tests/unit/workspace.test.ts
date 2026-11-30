@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { corpusSource, fromDirectoryHandle, fromFiles } from '../../src/workspace';
+import { corpusSource, fromDirectoryHandle, fromFiles, isDocName } from '../../src/workspace';
 
 /** File as produced by <input webkitdirectory>, which sets webkitRelativePath. */
 function picked(rel: string): File {
@@ -20,6 +20,13 @@ describe('fromFiles', () => {
       'proj/img/a.png',
     ].map(picked));
     expect(ws.docs.map((d) => d.path)).toEqual(['proj/docs/guide.md', 'proj/README.md'].sort());
+  });
+
+  it('lists HTML documents next to the Markdown ones (#224)', () => {
+    const ws = fromFiles(['proj/README.md', 'proj/report.html', 'proj/old/page.HTM', 'proj/style.css', 'proj/app.js'].map(picked));
+    expect(ws.docs.map((d) => d.path)).toEqual(['proj/old/page.HTM', 'proj/README.md', 'proj/report.html'].sort());
+    expect(['a.md', 'a.markdown', 'a.html', 'a.htm'].every(isDocName)).toBe(true);
+    expect(['a.xhtml', 'a.html.bak', 'a.txt'].some(isDocName)).toBe(false);
   });
 
   it('never skips the picked folder itself', () => {
@@ -135,5 +142,11 @@ describe('corpusSource', () => {
     expect(first).toEqual({ text: '# x', version: `${file.lastModified}:${file.size}` });
     expect(await source.read('proj/a.md', (first as { version: string }).version)).toBe('unchanged');
     expect(await source.read('proj/a.md', 'stale')).toEqual(first);
+  });
+
+  it('leaves HTML documents out of the full-text search', () => {
+    const ws = fromFiles([picked('proj/a.md'), picked('proj/b.html')]);
+    expect(ws.docs.map((d) => d.path)).toEqual(['proj/a.md', 'proj/b.html']);
+    expect(corpusSource(ws).paths()).toEqual(['proj/a.md']);
   });
 });

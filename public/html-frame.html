@@ -1,0 +1,32 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>HTML document</title>
+    <!--
+      The page an HTML document from the opened folder is shown in (src/core/html-frame.ts). The viewer
+      loads it in an iframe sandboxed without allow-same-origin, so the document's scripts run in an
+      opaque origin: they cannot reach the viewer, its storage or the folder handles. The document
+      arrives by postMessage and replaces this page with document.write. Anywhere else (opened on its
+      own, or framed without the sandbox, where it would share the viewer's origin) it does nothing.
+      Copied to dist/ as is, so the viewer's CSP is not injected here: the document's own inline and
+      remote scripts can run. The extension lists it as a sandbox page in its manifest.
+    -->
+    <script>
+      (function () {
+        if (window.origin !== 'null' || window.parent === window) return;
+        var done = false;
+        addEventListener('message', function (e) {
+          var d = e.data;
+          if (done || e.source !== window.parent || !d || d.type !== 'mdb-html' || typeof d.html !== 'string') return;
+          done = true;
+          document.open();
+          document.write(d.html);
+          document.close();
+        });
+        window.parent.postMessage({ type: 'mdb-frame-ready' }, '*');
+      })();
+    </script>
+  </head>
+  <body></body>
+</html>
