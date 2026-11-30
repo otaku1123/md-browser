@@ -151,31 +151,41 @@ export async function prepareHtml(
       const rest = media.trim();
       return `@import url("${await dataUrl(new Blob([inner], { type: 'text/css' }))}")${rest ? ` ${rest}` : ''};`;
     });
-    return replaceAsync(imported, CSS_URL, async (whole, _q, url) => {
+    return replaceAsync(imported, CSS_URL, async (whole, q, written) => {
+      // Spaces around an unquoted url are not part of it; inside quotes they are.
+      const url = q ? written : written.trim();
       if (!isRelativeRef(url)) return whole;
       const data = await inline(joinRef(from, url));
       return data ? `url("${data}")` : whole;
     });
   };
-  // Refs written in the document itself resolve against the document: any file name will do.
-  const SELF = 'index.html';
+  // Refs written in the document resolve against it (any file name will do), or against its
+  // <base href> when that is relative. A base elsewhere (https://…) points them away from the folder.
+  const baseHref = doc.querySelector('base[href]')?.getAttribute('href') ?? '';
+  const SELF = !baseHref
+    ? 'index.html'
+    : isRelativeRef(baseHref)
+      ? joinRef('index.html', baseHref.endsWith('/') ? `${baseHref}index.html` : baseHref)
+      : null;
+  /** A ref written in the document, as the loader takes it (null: not one of the folder's files). */
+  const own = (ref: string | null) => (ref && SELF !== null && isRelativeRef(ref) ? joinRef(SELF, ref) : null);
 
   await Promise.all([
     ...Array.from(doc.querySelectorAll<HTMLElement>(MEDIA_SRC), async (el) => {
-      const data = await inline(el.getAttribute('src'));
+      const data = await inline(own(el.getAttribute('src')));
       if (data) el.setAttribute('src', data);
     }),
     ...Array.from(doc.querySelectorAll<HTMLElement>('img[srcset], source[srcset]'), async (el) => {
-      const srcset = await resolveSrcset(el.getAttribute('srcset')!, (ref) => inline(ref));
+      const srcset = await resolveSrcset(el.getAttribute('srcset')!, (ref) => inline(own(ref)));
       if (srcset) el.setAttribute('srcset', srcset);
     }),
     ...Array.from(doc.querySelectorAll<HTMLElement>('video[poster]'), async (el) => {
-      const data = await inline(el.getAttribute('poster'));
+      const data = await inline(own(el.getAttribute('poster')));
       if (data) el.setAttribute('poster', data);
     }),
     ...Array.from(doc.querySelectorAll<HTMLLinkElement>('link[href]'), async (link) => {
       const rel = (link.getAttribute('rel') ?? '').toLowerCase().split(/\s+/);
-      const ref = link.getAttribute('href');
+      const ref = own(link.getAttribute('href'));
       if (rel.includes('stylesheet')) {
         // An alternate or disabled stylesheet is not applied: inlining it as <style> would apply it.
         if (rel.includes('alternate') || link.hasAttribute('disabled')) return;
@@ -190,14 +200,14 @@ export async function prepareHtml(
     }),
     // A data: src keeps the script's own loading (defer, async, type="module").
     ...Array.from(doc.querySelectorAll<HTMLScriptElement>('script[src]'), async (script) => {
-      const data = await inline(script.getAttribute('src'), 'text/javascript');
+      const data = await inline(own(script.getAttribute('src')), 'text/javascript');
       if (data) script.setAttribute('src', data);
     }),
     ...Array.from(doc.querySelectorAll('style'), async (style) => {
-      if (style.textContent) style.textContent = await css(style.textContent, SELF);
+      if (style.textContent && SELF !== null) style.textContent = await css(style.textContent, SELF);
     }),
     ...Array.from(doc.querySelectorAll<HTMLElement>('[style*="url(" i]'), async (el) => {
-      el.setAttribute('style', await css(el.getAttribute('style')!, SELF));
+      if (SELF !== null) el.setAttribute('style', await css(el.getAttribute('style')!, SELF));
     }),
   ]);
 

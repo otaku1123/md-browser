@@ -86,6 +86,28 @@ describe('prepareHtml', () => {
     expect(doc.querySelector('p')!.getAttribute('style')).toMatch(/url\("data:image\/svg\+xml;base64,[^#"]+#blur"\)/);
   });
 
+  it('trims the spaces around an unquoted CSS url, not inside a quoted one', async () => {
+    const png = new Blob([new Uint8Array([1])], { type: 'image/png' });
+    const out = await prepareHtml('<p style="background: url( img/a.png )">x</p><i style="background: url(\'b .png\')">y</i>', async (ref) =>
+      ref === 'img/a.png' || ref === 'b .png' ? png : null,
+    );
+    const doc = parse(out);
+    expect(doc.querySelector('p')!.getAttribute('style')).toBe('background: url("data:image/png;base64,AQ==")');
+    expect(doc.querySelector('i')!.getAttribute('style')).toBe('background: url("data:image/png;base64,AQ==")');
+  });
+
+  it("resolves the document's refs against a relative <base href>, and leaves them to a remote one", async () => {
+    const refs: string[] = [];
+    const png = new Blob([new Uint8Array([1])], { type: 'image/png' });
+    const loader: AssetLoader = async (ref) => (refs.push(ref), png);
+    await prepareHtml('<base href="assets/"><img src="logo.png"><link rel="stylesheet" href="css/a.css">', loader);
+    expect(refs.sort()).toEqual(['assets/css/a.css', 'assets/logo.png']);
+    refs.length = 0;
+    const out = await prepareHtml('<base href="https://cdn.example.com/"><img src="logo.png">', loader);
+    expect(refs).toEqual([]);
+    expect(parse(out).querySelector('img')!.getAttribute('src')).toBe('logo.png');
+  });
+
   it('keeps a legacy doctype as written', async () => {
     const out = await prepareHtml('<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01 Transitional//EN"><p>x</p>', null);
     expect(out.startsWith('<!DOCTYPE html PUBLIC "-//W3C//DTD HTML 4.01 Transitional//EN">\n')).toBe(true);
