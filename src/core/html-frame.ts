@@ -3,7 +3,7 @@
 // them can reach the viewer, its storage or the folder handles. The frame's opaque origin can't
 // load the folder's files, so the relative images, stylesheets and scripts are inlined before the
 // document is sent. Links to other documents of the folder come back to the viewer by postMessage.
-import { isRelativeRef } from './assets';
+import { isRelativeRef, resolveSrcset } from './assets';
 
 /** Reads a file the document refers to (a ref relative to the document); null when it isn't there. */
 export type AssetLoader = (ref: string) => Promise<Blob | null>;
@@ -12,7 +12,11 @@ export const FRAME_PAGE = 'html-frame.html';
 /** Scripts and popups (links opened in a new tab) work; no same origin, forms or top navigation. */
 export const FRAME_SANDBOX = 'allow-scripts allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads';
 
-const MEDIA_SRC = 'img[src], source[src], video[src], audio[src], input[type="image" i][src]';
+const MEDIA_SRC = 'img[src], source[src], video[src], audio[src], track[src], input[type="image" i][src]';
+/** Larger files are left as refs (they don't load): a data: URL costs a third more again, on every reload. */
+export const MAX_INLINE_BYTES = 20 * 1024 * 1024;
+/** Nested @import levels followed in a stylesheet. */
+const MAX_IMPORT_DEPTH = 4;
 
 function dataUrl(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -24,14 +28,46 @@ function dataUrl(blob: Blob): Promise<string> {
 }
 
 /**
+ * The ref of `url`, written in the file at `from` (both relative to the document): "css/a.css" and
+ * "../img/b.png" give "img/b.png". The query and fragment are kept (the loader ignores them).
+ */
+export function joinRef(from: string, url: string): string {
+  const parts = from.split('/').slice(0, -1);
+  for (const seg of url.split('/')) {
+    if (seg === '.' || seg === '') continue;
+    if (seg === '..' && parts.length && parts[parts.length - 1] !== '..') parts.pop();
+    else parts.push(seg);
+  }
+  return parts.join('/');
+}
+
+async function replaceAsync(text: string, re: RegExp, fn: (...m: string[]) => Promise<string>): Promise<string> {
+  const jobs: Promise<string>[] = [];
+  text.replace(re, (...m) => {
+    jobs.push(fn(...(m.slice(0, -2) as string[])));
+    return '';
+  });
+  const done = await Promise.all(jobs);
+  let i = 0;
+  return text.replace(re, () => done[i++]);
+}
+
+const CSS_IMPORT = /@import\s+(?:url\(\s*)?(["']?)([^"')\s;]+)\1\s*\)?([^;]*);/gi;
+const CSS_URL = /url\(\s*(["']?)([^"')]*)\1\s*\)/gi;
+
+/** A JS string literal that can sit inside a <script> element. */
+const scriptLiteral = (value: string) => JSON.stringify(value).replace(/</g, '\\u003c');
+
+/**
  * Runs first in the document: relative links go to the viewer (it opens the folder's documents),
  * other links open in a new tab, and the scroll position is reported so a re-render (auto-reload)
- * can come back to it. A link the document handles itself (preventDefault) is left to it.
+ * can come back to it. It listens on window, after the document's own click handlers: a link one
+ * of them handles (preventDefault) is left to it. `fragment` is the "#…" of the link that opened it.
  */
-function helperScript(scrollY: number): string {
+function helperScript(scrollY: number, fragment: string): string {
   return `(function () {
   var post = function (m) { parent.postMessage(m, '*'); };
-  document.addEventListener('click', function (e) {
+  addEventListener('click', function (e) {
     var a = e.target && e.target.closest ? e.target.closest('a[href]') : null;
     if (!a || e.defaultPrevented || e.button !== 0) return;
     var href = a.getAttribute('href');
@@ -50,57 +86,121 @@ function helperScript(scrollY: number): string {
     timer = setTimeout(function () { post({ type: 'mdb-scroll', y: scrollY }); }, 150);
   }, { passive: true });
   var y = ${Math.max(0, Math.round(scrollY))};
-  if (y) addEventListener('load', function () { scrollTo(0, y); });
+  var f = ${scriptLiteral(fragment)};
+  addEventListener('load', function () {
+    if (y) return scrollTo(0, y);
+    if (!f) return;
+    var id = f;
+    try { id = decodeURIComponent(f); } catch (e) {}
+    var el = document.getElementById(id) || document.getElementById(f) || document.getElementsByName(id)[0];
+    if (el) el.scrollIntoView();
+  });
 })();`;
 }
 
+function doctypeOf(doc: Document): string {
+  const d = doc.doctype;
+  if (!d) return '';
+  if (d.publicId) return `<!DOCTYPE ${d.name} PUBLIC "${d.publicId}"${d.systemId ? ` "${d.systemId}"` : ''}>\n`;
+  if (d.systemId) return `<!DOCTYPE ${d.name} SYSTEM "${d.systemId}">\n`;
+  return `<!DOCTYPE ${d.name}>\n`;
+}
+
 /**
- * The document as sent to the frame: the helper script first in <head>, and the relative images,
- * stylesheets and scripts inlined (data: URLs, <style>, inline <script>). Refs the loader can't find
- * stay as they are (they fail quietly in the frame).
+ * The document as sent to the frame: the helper script first in <head>, and the relative files it
+ * uses inlined as data: URLs (images and media, srcset, scripts, stylesheets with their own url()s
+ * and @imports). Refs the loader can't find, or files over MAX_INLINE_BYTES, stay as they are (they
+ * fail quietly in the frame).
  */
-export async function prepareHtml(src: string, load: AssetLoader | null, opts: { scrollY?: number } = {}): Promise<string> {
+export async function prepareHtml(
+  src: string,
+  load: AssetLoader | null,
+  opts: { scrollY?: number; fragment?: string } = {},
+): Promise<string> {
   const doc = new DOMParser().parseFromString(src, 'text/html');
-  const get = async (ref: string | null) => (ref && load && isRelativeRef(ref) ? load(ref).catch(() => null) : null);
+  const blobs = new Map<string, Promise<Blob | null>>();
+  const get = (ref: string | null): Promise<Blob | null> => {
+    if (!ref || !load || !isRelativeRef(ref)) return Promise.resolve(null);
+    let blob = blobs.get(ref);
+    if (!blob) {
+      blob = load(ref)
+        .then((b) => (b && b.size <= MAX_INLINE_BYTES ? b : null))
+        .catch(() => null);
+      blobs.set(ref, blob);
+    }
+    return blob;
+  };
+  const inline = async (ref: string | null, type?: string): Promise<string | null> => {
+    const blob = await get(ref);
+    return blob ? dataUrl(type ? new Blob([blob], { type }) : blob) : null;
+  };
+
+  /** Stylesheet text with its relative url()s and @imports inlined; `from` is the file it is in. */
+  const css = async (text: string, from: string, depth = 0): Promise<string> => {
+    const imported = await replaceAsync(text, CSS_IMPORT, async (whole, _q, url, media) => {
+      if (depth >= MAX_IMPORT_DEPTH || !isRelativeRef(url)) return whole;
+      const ref = joinRef(from, url);
+      const blob = await get(ref);
+      if (!blob) return whole;
+      const inner = await css(await blob.text(), ref, depth + 1);
+      const rest = media.trim();
+      return `@import url("${await dataUrl(new Blob([inner], { type: 'text/css' }))}")${rest ? ` ${rest}` : ''};`;
+    });
+    return replaceAsync(imported, CSS_URL, async (whole, _q, url) => {
+      if (!isRelativeRef(url)) return whole;
+      const data = await inline(joinRef(from, url));
+      return data ? `url("${data}")` : whole;
+    });
+  };
+  // Refs written in the document itself resolve against the document: any file name will do.
+  const SELF = 'index.html';
 
   await Promise.all([
     ...Array.from(doc.querySelectorAll<HTMLElement>(MEDIA_SRC), async (el) => {
-      const blob = await get(el.getAttribute('src'));
-      if (blob) el.setAttribute('src', await dataUrl(blob));
+      const data = await inline(el.getAttribute('src'));
+      if (data) el.setAttribute('src', data);
+    }),
+    ...Array.from(doc.querySelectorAll<HTMLElement>('img[srcset], source[srcset]'), async (el) => {
+      const srcset = await resolveSrcset(el.getAttribute('srcset')!, (ref) => inline(ref));
+      if (srcset) el.setAttribute('srcset', srcset);
     }),
     ...Array.from(doc.querySelectorAll<HTMLElement>('video[poster]'), async (el) => {
-      const blob = await get(el.getAttribute('poster'));
-      if (blob) el.setAttribute('poster', await dataUrl(blob));
+      const data = await inline(el.getAttribute('poster'));
+      if (data) el.setAttribute('poster', data);
     }),
     ...Array.from(doc.querySelectorAll<HTMLLinkElement>('link[href]'), async (link) => {
       const rel = (link.getAttribute('rel') ?? '').toLowerCase().split(/\s+/);
-      const blob = await get(link.getAttribute('href'));
-      if (!blob) return;
+      const ref = link.getAttribute('href');
       if (rel.includes('stylesheet')) {
-        const style = doc.createElement('style');
-        const media = link.getAttribute('media');
-        if (media) style.setAttribute('media', media);
-        // Raw text: "</style" inside it would end the element when the document is parsed again.
-        style.textContent = (await blob.text()).replace(/<\/style/gi, '<\\/style');
-        link.replaceWith(style);
+        // An alternate or disabled stylesheet is not applied: inlining it as <style> would apply it.
+        if (rel.includes('alternate') || link.hasAttribute('disabled')) return;
+        const blob = await get(ref);
+        if (!blob) return;
+        const text = await css(await blob.text(), ref!);
+        link.setAttribute('href', await dataUrl(new Blob([text], { type: 'text/css' })));
       } else if (rel.includes('icon')) {
-        link.setAttribute('href', await dataUrl(blob));
+        const data = await inline(ref);
+        if (data) link.setAttribute('href', data);
       }
     }),
+    // A data: src keeps the script's own loading (defer, async, type="module").
     ...Array.from(doc.querySelectorAll<HTMLScriptElement>('script[src]'), async (script) => {
-      const blob = await get(script.getAttribute('src'));
-      if (!blob) return;
-      script.removeAttribute('src');
-      script.textContent = (await blob.text()).replace(/<\/script/gi, '<\\/script');
+      const data = await inline(script.getAttribute('src'), 'text/javascript');
+      if (data) script.setAttribute('src', data);
+    }),
+    ...Array.from(doc.querySelectorAll('style'), async (style) => {
+      if (style.textContent) style.textContent = await css(style.textContent, SELF);
+    }),
+    ...Array.from(doc.querySelectorAll<HTMLElement>('[style*="url(" i]'), async (el) => {
+      el.setAttribute('style', await css(el.getAttribute('style')!, SELF));
     }),
   ]);
 
   const helper = doc.createElement('script');
-  helper.textContent = helperScript(opts.scrollY ?? 0);
+  helper.textContent = helperScript(opts.scrollY ?? 0, opts.fragment ?? '');
   doc.head.prepend(helper);
-  // Keeps standards mode: without a doctype the document would render in quirks mode.
-  const doctype = doc.doctype ? `<!DOCTYPE ${doc.doctype.name}>\n` : '';
-  return doctype + doc.documentElement.outerHTML;
+  // The doctype as written: without one the document renders in quirks mode, as in a browser tab.
+  return doctypeOf(doc) + doc.documentElement.outerHTML;
 }
 
 export interface HtmlFrame {

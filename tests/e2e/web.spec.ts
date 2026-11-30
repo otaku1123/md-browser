@@ -490,8 +490,8 @@ test('moves through the file sidebar with the keyboard', async ({ page }) => {
 test('shows an HTML document of the folder in a sandboxed frame, with its scripts and relative files', async ({ page }) => {
   await openSampleFolder(page);
   const html = [
-    '<!doctype html><html><head><title>Report</title><link rel="stylesheet" href="report.css"></head><body>',
-    '<h1>Report</h1><p id="ran">not run</p><p id="isolated"></p>',
+    '<!doctype html><html><head><title>Report</title><link rel="stylesheet" href="report.css"><script defer src="report.js"></script></head><body>',
+    '<h1>Report</h1><p id="ran">not run</p><p id="isolated"></p><p id="deferred"></p>',
     '<img id="img" src="../img/diagram.svg" alt="diagram">',
     '<a id="back" href="../README.md">back</a>',
     '<script>',
@@ -502,7 +502,8 @@ test('shows an HTML document of the folder in a sandboxed frame, with its script
   ].join('\n');
   await page.evaluate(async (text) => {
     const w = window as unknown as { __writeFile(rel: string, text: string): Promise<void> };
-    await w.__writeFile('docs/report.css', 'h1 { color: rgb(0, 128, 0); }');
+    await w.__writeFile('docs/report.css', 'h1 { color: rgb(0, 128, 0); } body { background: url(../img/diagram.svg) no-repeat; }');
+    await w.__writeFile('docs/report.js', "document.getElementById('deferred').textContent = 'deferred ran';");
     await w.__writeFile('docs/report.html', text);
     window.dispatchEvent(new Event('focus'));
   }, html);
@@ -514,6 +515,8 @@ test('shows an HTML document of the folder in a sandboxed frame, with its script
   await expect(frame.locator('#ran')).toHaveText('ran');
   await expect(frame.locator('#isolated')).toHaveText('isolated');
   await expect(frame.locator('h1')).toHaveCSS('color', 'rgb(0, 128, 0)'); // the relative stylesheet, inlined
+  await expect(frame.locator('body')).toHaveCSS('background-image', /^url\("data:image\/svg/); // and its own url()
+  await expect(frame.locator('#deferred')).toHaveText('deferred ran'); // a local script keeps its defer
   await expect.poll(() => frame.locator('#img').evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
   await expect(page.locator('iframe.html-frame')).toHaveAttribute('sandbox', /allow-scripts/);
   await expect(page.locator('iframe.html-frame')).not.toHaveAttribute('sandbox', /allow-same-origin/);

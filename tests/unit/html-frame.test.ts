@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { FRAME_SANDBOX, prepareHtml, type AssetLoader } from '../../src/core/html-frame';
+import { FRAME_SANDBOX, joinRef, MAX_INLINE_BYTES, prepareHtml, type AssetLoader } from '../../src/core/html-frame';
 
 const files: Record<string, Blob> = {
   'style.css': new Blob(['h1 { color: red; } /* </style> */'], { type: 'text/css' }),
@@ -24,26 +24,66 @@ describe('prepareHtml', () => {
     expect((await prepareHtml('<p>x</p>', null)).startsWith('<html>')).toBe(true);
   });
 
-  it('inlines the relative stylesheet, script and images it can read', async () => {
+  it('inlines the relative stylesheet, script and images it can read as data: URLs', async () => {
     const out = await prepareHtml(
-      '<html><head><link rel="stylesheet" href="style.css" media="screen"><script src="app.js"></script></head>' +
-        '<body><img src="img/a.png"><img src="missing.png"><img src="https://example.com/x.png"><script src="https://cdn.example.com/lib.js"></script></body></html>',
+      '<html><head><link rel="stylesheet" href="style.css" media="screen"><link rel="alternate stylesheet" title="dark" href="style.css">' +
+        '<script defer src="app.js"></script></head>' +
+        '<body><img src="img/a.png"><img src="missing.png"><img src="https://example.com/x.png"><img srcset="img/a.png 1x, img/a.png 2x">' +
+        '<script src="https://cdn.example.com/lib.js"></script></body></html>',
       load,
     );
     const doc = parse(out);
-    expect(doc.querySelector('link')).toBeNull();
-    const style = doc.querySelector('style')!;
-    expect(style.getAttribute('media')).toBe('screen');
-    expect(style.textContent).toContain('h1 { color: red; }');
-    // The element can't be closed early by its own text.
-    expect(style.textContent).not.toMatch(/<\/style/i);
+    const [sheet, alternate] = Array.from(doc.querySelectorAll('link'));
+    expect(sheet.getAttribute('href')).toMatch(/^data:text\/css;base64,/);
+    expect(sheet.getAttribute('media')).toBe('screen');
+    expect(alternate.getAttribute('href')).toBe('style.css'); // not applied, so not inlined either
     const scripts = Array.from(doc.querySelectorAll('script')).slice(1); // after the helper
-    expect(scripts[0].hasAttribute('src')).toBe(false);
-    expect(scripts[0].textContent).toBe("console.log('<\\/script>');");
+    expect(scripts[0].getAttribute('src')).toMatch(/^data:text\/javascript;base64,/);
+    expect(scripts[0].hasAttribute('defer')).toBe(true); // a src keeps the deferred loading
     expect(scripts[1].getAttribute('src')).toBe('https://cdn.example.com/lib.js'); // remote: left to the frame
-    const imgs = Array.from(doc.querySelectorAll('img'), (i) => i.getAttribute('src'));
-    expect(imgs[0]).toMatch(/^data:image\/png;base64,/);
-    expect(imgs.slice(1)).toEqual(['missing.png', 'https://example.com/x.png']);
+    const imgs = Array.from(doc.querySelectorAll('img'));
+    expect(imgs[0].getAttribute('src')).toMatch(/^data:image\/png;base64,/);
+    expect(imgs.slice(1, 3).map((i) => i.getAttribute('src'))).toEqual(['missing.png', 'https://example.com/x.png']);
+    expect(imgs[3].getAttribute('srcset')).toMatch(/^data:image\/png;base64,\S+ 1x, data:image\/png;base64,\S+ 2x$/);
+  });
+
+  it("inlines a stylesheet's own url()s and @imports, relative to the stylesheet", async () => {
+    const files: Record<string, Blob> = {
+      'css/main.css': new Blob(['@import "parts/base.css" screen; body { background: url(../img/a.png) } .x { background: url(https://e.com/x.png) }']),
+      'css/parts/base.css': new Blob(['h1 { background-image: url("../../img/a.png") }']),
+      'img/a.png': new Blob([new Uint8Array([1, 2, 3])], { type: 'image/png' }),
+    };
+    const out = await prepareHtml('<link rel="stylesheet" href="css/main.css"><p style="background: url(img/a.png)">x</p>', async (ref) => files[ref] ?? null);
+    const doc = parse(out);
+    const main = atob(doc.querySelector('link')!.getAttribute('href')!.split(',')[1]);
+    expect(main).toMatch(/^@import url\("data:text\/css;base64,[^"]+"\) screen;/);
+    expect(main).toContain('url("data:image/png;base64,AQID")');
+    expect(main).toContain('url(https://e.com/x.png)');
+    const base = atob(/@import url\("data:text\/css;base64,([^"]+)"/.exec(main)![1]);
+    expect(base).toBe('h1 { background-image: url("data:image/png;base64,AQID") }');
+    expect(doc.querySelector('p')!.getAttribute('style')).toBe('background: url("data:image/png;base64,AQID")');
+  });
+
+  it('leaves files over the size limit as refs, and reads a file used twice once', async () => {
+    let reads = 0;
+    const big = { size: MAX_INLINE_BYTES + 1 } as Blob;
+    const out = await prepareHtml('<video src="big.mp4"></video><img src="img/a.png"><img src="img/a.png">', async (ref) => {
+      reads++;
+      return ref === 'big.mp4' ? big : files[ref];
+    });
+    const doc = parse(out);
+    expect(doc.querySelector('video')!.getAttribute('src')).toBe('big.mp4');
+    expect(reads).toBe(2);
+  });
+
+  it('keeps a legacy doctype as written', async () => {
+    const out = await prepareHtml('<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01 Transitional//EN"><p>x</p>', null);
+    expect(out.startsWith('<!DOCTYPE html PUBLIC "-//W3C//DTD HTML 4.01 Transitional//EN">\n')).toBe(true);
+  });
+
+  it('scrolls to the fragment of the link that opened it, safely quoted', async () => {
+    const helper = (await prepareHtml('<p>x</p>', null, { fragment: 'a</script>b' })).split('</script>')[0];
+    expect(helper).toContain('var f = "a\\u003c/script>b";');
   });
 
   it('restores the scroll position it was given', async () => {
@@ -59,5 +99,14 @@ describe('FRAME_SANDBOX', () => {
     expect(tokens).toContain('allow-scripts');
     expect(tokens).not.toContain('allow-same-origin');
     expect(tokens.some((t) => t.startsWith('allow-top-navigation'))).toBe(false);
+  });
+});
+
+describe('joinRef', () => {
+  it('resolves a url written in a file against that file', () => {
+    expect(joinRef('css/a.css', '../img/b.png')).toBe('img/b.png');
+    expect(joinRef('css/a.css', './b.png')).toBe('css/b.png');
+    expect(joinRef('index.html', '../up.png')).toBe('../up.png');
+    expect(joinRef('a.css', '../../x.png')).toBe('../../x.png');
   });
 });

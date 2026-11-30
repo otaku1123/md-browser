@@ -140,6 +140,7 @@ async function showDoc(doc: DocEntry, opts: { keepScroll: boolean; line?: number
       // Its own look and scripts, in the sandboxed frame: none of the Markdown processing applies.
       const html = await prepareHtml(content.text, htmlAssetLoader(assets.resolve), {
         scrollY: opts.keepScroll && doc === currentDoc ? htmlScrollY : 0,
+        fragment: opts.anchor,
       });
       staging = document.createElement('template');
       if (seq === renderSeq) {
