@@ -29,9 +29,11 @@ function dataUrl(blob: Blob): Promise<string> {
 
 /**
  * The ref of `url`, written in the file at `from` (both relative to the document): "css/a.css" and
- * "../img/b.png" give "img/b.png". The query and fragment are kept (the loader ignores them).
+ * "../img/b.png" give "img/b.png". The query and fragment are kept (the loader ignores them). A
+ * root-relative "/img/b.png" stays as it is: the loader reads it from the opened folder's root.
  */
 export function joinRef(from: string, url: string): string {
+  if (url.startsWith('/')) return url;
   const parts = from.split('/').slice(0, -1);
   for (const seg of url.split('/')) {
     if (seg === '.' || seg === '') continue;
@@ -132,7 +134,10 @@ export async function prepareHtml(
   };
   const inline = async (ref: string | null, type?: string): Promise<string | null> => {
     const blob = await get(ref);
-    return blob ? dataUrl(type ? new Blob([blob], { type }) : blob) : null;
+    if (!blob) return null;
+    // The loader reads the file without the fragment; an SVG's "#view" or "#filter" still selects it.
+    const hash = ref!.indexOf('#');
+    return (await dataUrl(type ? new Blob([blob], { type }) : blob)) + (hash < 0 ? '' : ref!.slice(hash));
   };
 
   /** Stylesheet text with its relative url()s and @imports inlined; `from` is the file it is in. */

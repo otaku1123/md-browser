@@ -76,6 +76,16 @@ describe('prepareHtml', () => {
     expect(reads).toBe(2);
   });
 
+  it('keeps the fragment of the ref on the data: URL (SVG views and filters)', async () => {
+    const svg = new Blob(['<svg xmlns="http://www.w3.org/2000/svg"/>'], { type: 'image/svg+xml' });
+    const out = await prepareHtml('<img src="a.svg#detail"><p style="filter: url(a.svg#blur)">x</p>', async (ref) =>
+      ref.split('#')[0] === 'a.svg' ? svg : null,
+    );
+    const doc = parse(out);
+    expect(doc.querySelector('img')!.getAttribute('src')).toMatch(/^data:image\/svg\+xml;base64,[^#]+#detail$/);
+    expect(doc.querySelector('p')!.getAttribute('style')).toMatch(/url\("data:image\/svg\+xml;base64,[^#"]+#blur"\)/);
+  });
+
   it('keeps a legacy doctype as written', async () => {
     const out = await prepareHtml('<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01 Transitional//EN"><p>x</p>', null);
     expect(out.startsWith('<!DOCTYPE html PUBLIC "-//W3C//DTD HTML 4.01 Transitional//EN">\n')).toBe(true);
@@ -108,5 +118,6 @@ describe('joinRef', () => {
     expect(joinRef('css/a.css', './b.png')).toBe('css/b.png');
     expect(joinRef('index.html', '../up.png')).toBe('../up.png');
     expect(joinRef('a.css', '../../x.png')).toBe('../../x.png');
+    expect(joinRef('css/a.css', '/img/logo.png')).toBe('/img/logo.png'); // root-relative: the folder's root
   });
 });
