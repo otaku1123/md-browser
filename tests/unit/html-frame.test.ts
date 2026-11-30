@@ -112,6 +112,16 @@ describe('prepareHtml', () => {
     expect(doc.querySelector('i')!.getAttribute('style')).toBe('background: url("data:image/png;base64,AQ==")');
   });
 
+  it('reads quoted CSS urls with parentheses or the other quote in them', async () => {
+    const png = new Blob([new Uint8Array([1])], { type: 'image/png' });
+    const names = ['img/photo(1).png', "img/it's.png", 'img/say "hi".png'];
+    const out = await prepareHtml(
+      `<p style='background: url("img/photo(1).png")'>a</p><p style='background: url("img/it&#39;s.png")'>b</p><p style="background: url('img/say &quot;hi&quot;.png')">c</p>`,
+      async (ref) => (names.includes(ref) ? png : null),
+    );
+    for (const p of parse(out).querySelectorAll('p')) expect(p.getAttribute('style')).toBe('background: url("data:image/png;base64,AQ==")');
+  });
+
   it("resolves the document's refs against a relative <base href>, and leaves them to a remote one", async () => {
     const refs: string[] = [];
     const png = new Blob([new Uint8Array([1])], { type: 'image/png' });

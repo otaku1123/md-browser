@@ -56,7 +56,8 @@ async function replaceAsync(text: string, re: RegExp, fn: (...m: string[]) => Pr
 }
 
 const CSS_IMPORT = /@import\s+(?:url\(\s*)?(["']?)([^"')\s;]+)\1\s*\)?([^;]*);/gi;
-const CSS_URL = /url\(\s*(["']?)([^"')]*)\1\s*\)/gi;
+/** url("…") / url('…') (anything but that quote inside, parentheses too) or an unquoted url(…). */
+const CSS_URL = /url\(\s*(?:(["'])((?:(?!\1)[^\\]|\\.)*)\1|([^"'()\s]*))\s*\)/gi;
 
 /** A JS string literal that can sit inside a <script> element. */
 const scriptLiteral = (value: string) => JSON.stringify(value).replace(/</g, '\\u003c');
@@ -152,10 +153,10 @@ export async function prepareHtml(
       const rest = media.trim();
       return `@import url("${await dataUrl(new Blob([inner], { type: 'text/css' }))}")${rest ? ` ${rest}` : ''};`;
     });
-    return replaceAsync(imported, CSS_URL, async (whole, q, written) => {
-      // Spaces around an unquoted url are not part of it; inside quotes they are.
-      const url = q ? written : written.trim();
-      if (!isRelativeRef(url)) return whole;
+    return replaceAsync(imported, CSS_URL, async (whole, q, quoted, unquoted) => {
+      // Spaces around an unquoted url are not part of it (the pattern leaves them out); inside quotes they are.
+      const url = q ? quoted : unquoted;
+      if (!url || !isRelativeRef(url)) return whole;
       const data = await inline(joinRef(from, url));
       return data ? `url("${data}")` : whole;
     });
