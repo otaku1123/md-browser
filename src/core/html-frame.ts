@@ -211,6 +211,23 @@ export async function prepareHtml(
     }),
   ]);
 
+  // Links follow the same base: the helper hands their href to the viewer as written, which
+  // resolves it against the document; a remote base makes them external links.
+  if (baseHref) {
+    for (const a of doc.querySelectorAll<HTMLAnchorElement | HTMLAreaElement>('a[href], area[href]')) {
+      const href = a.getAttribute('href')!;
+      if (!isRelativeRef(href)) continue;
+      if (SELF !== null) a.setAttribute('href', joinRef(SELF, href));
+      else {
+        try {
+          a.setAttribute('href', new URL(href, baseHref).href);
+        } catch {
+          /* an unusable base: leave the link as written */
+        }
+      }
+    }
+  }
+
   const helper = doc.createElement('script');
   helper.textContent = helperScript(opts.scrollY ?? 0, opts.fragment ?? '');
   doc.head.prepend(helper);

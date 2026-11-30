@@ -74,7 +74,7 @@ const recentRoot = (w: Workspace) => w.folder ?? '';
 const docHistory = mountDocHistory((entry, scrollY) => {
   const doc = ws && recentRoot(ws) === entry.root ? ws.docs.find((d) => d.path === entry.path) : undefined;
   if (doc && doc.path !== currentDoc?.path) void showDoc(doc, { keepScroll: false, fromHistory: true, scrollY });
-});
+}, () => (htmlFrame ? htmlScrollY : window.scrollY));
 
 const fileTree = createFileTree(filesEl, openPath, {
   onHide: (dir) => queueSetHidden(dir, true),
@@ -139,7 +139,7 @@ async function showDoc(doc: DocEntry, opts: { keepScroll: boolean; line?: number
     if (isHtml) {
       // Its own look and scripts, in the sandboxed frame: none of the Markdown processing applies.
       const html = await prepareHtml(content.text, htmlAssetLoader(assets.resolve), {
-        scrollY: opts.keepScroll && doc === currentDoc ? htmlScrollY : 0,
+        scrollY: opts.keepScroll && doc === currentDoc ? htmlScrollY : (opts.scrollY ?? 0),
         fragment: opts.anchor,
       });
       staging = document.createElement('template');
@@ -194,11 +194,13 @@ async function showDoc(doc: DocEntry, opts: { keepScroll: boolean; line?: number
   }
 
   const scrollY = window.scrollY;
+  // Where the document left was scrolled to, for its history entry: inside its frame for HTML.
+  const leftScrollY = htmlFrame ? htmlScrollY : scrollY;
   contentEl.replaceChildren(staging.content);
   contentEl.classList.toggle('html-doc', isHtml);
   htmlFrame?.dispose();
   htmlFrame = frame;
-  if (doc !== currentDoc) htmlScrollY = 0;
+  if (doc !== currentDoc) htmlScrollY = isHtml ? (opts.scrollY ?? 0) : 0;
   if (mediaDoc) showMediaSizes(contentEl, mediaDoc);
   // The inlined assets are copies (data: URLs): the resolver's URLs can go right away.
   if (isHtml) assets.release();
@@ -211,7 +213,7 @@ async function showDoc(doc: DocEntry, opts: { keepScroll: boolean; line?: number
     jumpLine = null;
     if (recentHandle) void saveRecent({ handle: recentHandle, docPath: doc.path });
     noteRecentDoc(recentRoot(workspace), doc.path);
-    if (!opts.fromHistory) docHistory.show({ root: recentRoot(workspace), path: doc.path }, scrollY);
+    if (!opts.fromHistory) docHistory.show({ root: recentRoot(workspace), path: doc.path }, leftScrollY);
   }
   currentDoc = doc;
   lastStamp = content.stamp;

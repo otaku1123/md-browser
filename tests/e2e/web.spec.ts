@@ -534,6 +534,26 @@ test('shows an HTML document of the folder in a sandboxed frame, with its script
   await expect(page.locator('iframe.html-frame')).toHaveCount(0);
 });
 
+test('comes back to an HTML document where its frame was scrolled', async ({ page }) => {
+  await openSampleFolder(page);
+  const html = `<!doctype html><html><body><h1>Long</h1>${'<p>line</p>'.repeat(400)}<a id="back" href="../README.md">back</a></body></html>`;
+  await page.evaluate(async (text) => {
+    await (window as unknown as { __writeFile(rel: string, text: string): Promise<void> }).__writeFile('docs/long.html', text);
+    window.dispatchEvent(new Event('focus'));
+  }, html);
+  await page.locator('#mdb-files details[data-dir="docs"] summary').click();
+  await page.locator('#mdb-files').getByRole('button', { name: 'long.html', exact: true }).click();
+  const frame = page.frameLocator('iframe.html-frame');
+  await expect(frame.locator('h1')).toHaveText('Long');
+  await frame.locator('body').evaluate(() => window.scrollTo(0, 1500));
+  await page.waitForTimeout(400); // the frame reports its position after 150 ms without scrolling
+  await page.locator('#mdb-files').getByRole('button', { name: 'README.md', exact: true }).click();
+  await expect(page.locator('.markdown-body h1')).toHaveText('MD Browser サンプル');
+  await page.goBack();
+  await expect(frame.locator('h1')).toHaveText('Long');
+  await expect.poll(() => frame.locator('body').evaluate(() => window.scrollY)).toBe(1500);
+});
+
 // The frame page only takes a document inside the viewer's sandboxed iframe: opened on its own or
 // framed without the sandbox it would share the viewer's origin (its storage and folder handles).
 test('the HTML frame page ignores documents outside the sandbox', async ({ page }) => {

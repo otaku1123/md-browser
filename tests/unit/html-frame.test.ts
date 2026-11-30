@@ -108,6 +108,15 @@ describe('prepareHtml', () => {
     expect(parse(out).querySelector('img')!.getAttribute('src')).toBe('logo.png');
   });
 
+  it('resolves link hrefs against the <base href> too', async () => {
+    const rel = parse(await prepareHtml('<base href="pages/"><a href="next.html#a">n</a><a href="../up.md">u</a><a href="#top">t</a>', null));
+    expect(Array.from(rel.querySelectorAll('a'), (a) => a.getAttribute('href'))).toEqual(['pages/next.html#a', 'up.md', '#top']);
+    const remote = parse(await prepareHtml('<base href="https://example.com/docs/"><a href="next.html">n</a>', null));
+    expect(remote.querySelector('a')!.getAttribute('href')).toBe('https://example.com/docs/next.html');
+    const none = parse(await prepareHtml('<a href="next.html">n</a>', null));
+    expect(none.querySelector('a')!.getAttribute('href')).toBe('next.html');
+  });
+
   it('keeps a legacy doctype as written', async () => {
     const out = await prepareHtml('<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01 Transitional//EN"><p>x</p>', null);
     expect(out.startsWith('<!DOCTYPE html PUBLIC "-//W3C//DTD HTML 4.01 Transitional//EN">\n')).toBe(true);
