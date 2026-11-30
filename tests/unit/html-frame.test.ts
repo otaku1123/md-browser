@@ -65,6 +65,21 @@ describe('prepareHtml', () => {
     expect(doc.querySelector('p')!.getAttribute('style')).toBe('background: url("data:image/png;base64,AQID")');
   });
 
+  it('drops the integrity of a stylesheet it rewrote, and keeps it on one left as it was', async () => {
+    const files: Record<string, Blob> = {
+      'a.css': new Blob(['body { background: url(img.png) }']),
+      'b.css': new Blob(['body { color: red }']),
+      'img.png': new Blob([new Uint8Array([1])], { type: 'image/png' }),
+    };
+    const out = await prepareHtml(
+      '<link rel="stylesheet" href="a.css" integrity="sha256-x"><link rel="stylesheet" href="b.css" integrity="sha256-y">',
+      async (ref) => files[ref] ?? null,
+    );
+    const [a, b] = Array.from(parse(out).querySelectorAll('link'));
+    expect(a.hasAttribute('integrity')).toBe(false);
+    expect(b.getAttribute('integrity')).toBe('sha256-y');
+  });
+
   it('leaves files over the size limit as refs, and reads a file used twice once', async () => {
     let reads = 0;
     const big = { size: MAX_INLINE_BYTES + 1 } as Blob;

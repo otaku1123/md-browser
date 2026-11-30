@@ -192,8 +192,11 @@ export async function prepareHtml(
         if (rel.includes('alternate') || link.hasAttribute('disabled')) return;
         const blob = await get(ref);
         if (!blob) return;
-        const text = await css(await blob.text(), ref!);
+        const original = await blob.text();
+        const text = await css(original, ref!);
         link.setAttribute('href', await dataUrl(new Blob([text], { type: 'text/css' })));
+        // Its integrity hash is the original file's: rewritten url()s would fail it and drop the sheet.
+        if (text !== original) link.removeAttribute('integrity');
       } else if (rel.includes('icon')) {
         const data = await inline(ref);
         if (data) link.setAttribute('href', data);
