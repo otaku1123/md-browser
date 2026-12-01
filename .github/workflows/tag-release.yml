@@ -1,0 +1,55 @@
+name: Tag release
+
+# Tags a release once it reaches main: when the version in main's package.json has no vX.Y.Z tag
+# yet, the pushed commit is tagged and the Release workflow is started for that tag, with the
+# Chrome Web Store upload (which submits for review unless the listing text changed, as on a tag
+# push). A tag pushed with GITHUB_TOKEN starts no workflow of its own (workflow_dispatch is the one
+# kind of event the token may trigger), hence the explicit dispatch. Pushes to main that don't
+# change the version find the tag already there and do nothing; so does a tag pushed by hand
+# first, which runs Release through its own `push: tags` trigger.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: tag-release
+
+jobs:
+  tag:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # The tags, to see whether this version was released already.
+          fetch-depth: 0
+      - name: Tag the version
+        id: tag
+        run: |
+          version="$(node -p "require('./package.json').version")"
+          manifest="$(node -p "require('./extension/public/manifest.json').version")"
+          if [ "$version" != "$manifest" ]; then
+            echo "::error::package.json has version $version, but the manifest has $manifest"; exit 1
+          fi
+          tag="v$version"
+          if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
+            echo "$tag exists already: nothing to release"; exit 0
+          fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git tag -a "$tag" -m "Release $version" "$GITHUB_SHA"
+          git push origin "refs/tags/$tag"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "::notice::Tagged $tag on $GITHUB_SHA"
+      - name: Start the Release workflow
+        if: steps.tag.outputs.tag != ''
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: gh workflow run release.yml --ref main -f tag="$TAG" -f store=true

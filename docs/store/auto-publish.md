@@ -1,13 +1,13 @@
 # Chrome ウェブストアへの自動提出
 
-`v<version>` タグを push すると、Release ワークフロー（`.github/workflows/release.yml`）が次を自動で行う。
+新しいバージョンが `main` に入ると、Tag release ワークフロー（`.github/workflows/tag-release.yml`）が `v<version>` タグを付け、Release ワークフロー（`.github/workflows/release.yml`）を起動する。Release ワークフローは次を自動で行う（タグを手で push したときも同じ）。
 
 1. 単体テスト（`npm test`）が通ることを確かめてから、拡張機能の zip をビルドし、GitHub Release に添付する（`release` job）
 2. その zip を Chrome Web Store API でアップロードし、審査に提出する（`store` job）。承認されると自動で公開される（`publishType: DEFAULT_PUBLISH`）
 
 `store` job は、下記のリポジトリ変数が設定されるまではスキップされる。認証には Workload Identity Federation（WIF）を使うため、GitHub に秘密情報（鍵やトークン）は置かない。
 
-ストアの説明文・スクリーンショット・権限の説明などの**掲載情報は対象外**。変更があるリリースでは、タグを push する前にダッシュボードで更新しておく（[listing.md](listing.md)）。
+ストアの説明文・スクリーンショット・権限の説明などの**掲載情報は対象外**。説明文（`docs/store/listing.md`）を変えたリリースでは、zip のアップロードだけで審査には提出しないので、ダッシュボードで掲載情報を更新してから提出する（[listing.md](listing.md)）。
 
 ## 前提条件
 
@@ -78,11 +78,14 @@ gh api -X PUT repos/otaku1123/md-browser/actions/permissions/selected-actions \
 ## リリース時の手順
 
 1. リリース PR（`develop` → `main`）をマージする
-2. `main` にタグを付けて push する
-   ```sh
-   git fetch && git tag -a v<version> origin/main -m "Release <version>" && git push origin v<version>
-   ```
-3. Actions の Release ワークフローで、`release` と `store` の 2 つの job が成功したことを確認する
+2. Actions で Tag release ワークフローが成功し、`v<version>` タグが付いたことを確認する（`package.json` のバージョンにタグがまだないときだけタグを付ける。バージョンを上げていない `main` への push では何もしない）
+3. 続いて起動した Release ワークフローで、`release` と `store` の 2 つの job が成功したことを確認する
+
+Tag release が失敗したときは、タグを手で push する（Release ワークフローはタグの push でも動く）。
+
+```sh
+git fetch && git tag -a v<version> origin/main -m "Release <version>" && git push origin v<version>
+```
 
 ### 期待する結果
 
@@ -96,6 +99,7 @@ gh api -X PUT repos/otaku1123/md-browser/actions/permissions/selected-actions \
 |---|---|
 | プールの作成が `Permission 'iam.workloadIdentityPools.create' denied` で失敗 | IAM API（`iam.googleapis.com`）が有効になっていない。手順 1 の `services enable` に入っているか確認する。プロジェクトを作った直後は、権限の反映を数分待つ |
 | タグを push しても Release ワークフローが `startup_failure` で止まる | リポジトリの Actions 設定で `google-github-actions/auth` が許可されていない（GitHub 公式の Action だけを許可している）。下の「Actions の許可」を確認する。止まったときは、許可したあと `gh workflow run release.yml --ref main -f tag=v<version> -f store=true` で実行し直す |
+| Tag release ワークフローの `git push` が拒否される | タグを保護するルールセットが `GITHUB_TOKEN`（github-actions）の作成を許していない。ルールセットのバイパスに GitHub Actions を加えるか、タグを手で push する |
 | `store` job がスキップされる | `CWS_WIF_PROVIDER` が未設定。手動実行（workflow_dispatch）では `store` にチェックを入れないと動かない |
 | auth ステップが `Permission 'iam.serviceAccounts.getAccessToken' denied` で失敗 | 手順 3 の `add-iam-policy-binding` の member（リポジトリ名やプロジェクト番号）が間違っている。反映に数分かかることもある |
 | アップロードが 401 / 403 で失敗 | 手順 4 でダッシュボードに登録したサービスアカウントと `CWS_SERVICE_ACCOUNT` が違う、または `CWS_PUBLISHER_ID` が違う |

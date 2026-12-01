@@ -26,7 +26,8 @@ CI の `test`（単体・E2E・スクリーンショット）と `release-check`
 
 ## マージ後の作業
 
-- `main` に `vX.Y.Z` タグを push する。Release ワークフローが zip を作り、GitHub Release に添付し、ストアの審査に提出する
+- マージすると Tag release ワークフロー（`.github/workflows/tag-release.yml`）が `main` に `vX.Y.Z` タグを付け、Release ワークフローを起動する。Release ワークフローが zip を作り、GitHub Release に添付し、ストアの審査に提出する。Actions で両方のワークフローが成功したことを確認する
+- Tag release が失敗したときは、タグを手で push する（Release ワークフローはタグの push で動く）
   ```sh
   git fetch && git tag -a vX.Y.Z origin/main -m "Release X.Y.Z" && git push origin vX.Y.Z
   ```
