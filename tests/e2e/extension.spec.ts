@@ -888,3 +888,38 @@ test('shows the path from the listed root as a breadcrumb on a file:// page', as
     await fs.rm(dir, { recursive: true, force: true });
   }
 });
+
+// #224: the viewer shows HTML documents in its sandbox page (manifest "sandbox"), where the
+// extension pages' CSP doesn't apply: the document's inline script runs, cut off from the viewer.
+test('shows an HTML document in the viewer with its scripts, isolated from the extension', async ({ context, extensionId }) => {
+  const viewer = await context.newPage();
+  await viewer.addInitScript(() => {
+    const files: Record<string, string> = {
+      'README.md': '# Top',
+      'report.html':
+        '<!doctype html><html><head><title>Report</title></head><body><h1>Report</h1><p id="out">not run</p><script>' +
+        "var r = 'isolated'; try { chrome.storage.local; parent.document.title; r = 'reached'; } catch (e) {}" +
+        "document.getElementById('out').textContent = r;</script></body></html>",
+    };
+    Object.assign(window, {
+      showDirectoryPicker: async () => {
+        const root = await navigator.storage.getDirectory();
+        await root.removeEntry('folder', { recursive: true }).catch(() => {});
+        const dir = await root.getDirectoryHandle('folder', { create: true });
+        for (const [name, text] of Object.entries(files)) {
+          const w = await (await dir.getFileHandle(name, { create: true })).createWritable();
+          await w.write(text);
+          await w.close();
+        }
+        return dir;
+      },
+    });
+  });
+  await viewer.goto(`chrome-extension://${extensionId}/index.html`);
+  await viewer.locator('#mdb-open-dir').click();
+  await expect(viewer.locator('.markdown-body h1')).toHaveText('Top');
+  await viewer.locator('#mdb-files [data-path="report.html"]').click();
+  const frame = viewer.frameLocator('iframe.html-frame');
+  await expect(frame.locator('h1')).toHaveText('Report');
+  await expect(frame.locator('#out')).toHaveText('isolated');
+});

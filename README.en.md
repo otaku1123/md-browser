@@ -21,6 +21,7 @@ The details (how things are used, shortcuts, where settings are stored, limits) 
 - GitHub Flavored Markdown (tables, task lists, syntax highlighting for about 120 languages), alerts, front matter, footnotes and emoji shortcodes
 - Mermaid and PlantUML diagrams and KaTeX math, all drawn in the browser; click to enlarge, save as SVG / PNG
 - Relative images and links, GitHub's theme-specific images, and auto-reload when the file is saved (Chrome / Edge)
+- HTML files in the folder shown as they were made (their scripts run in a sandbox)
 
 **Navigation**
 

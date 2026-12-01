@@ -43,7 +43,8 @@ export interface Workspace {
  */
 export function corpusSource(ws: Workspace): CorpusSource {
   return {
-    paths: () => ws.docs.map((d) => d.path),
+    // Markdown only: the search shows and jumps to lines of the rendered text, which HTML documents don't have.
+    paths: () => ws.docs.filter((d) => isMarkdownName(d.path)).map((d) => d.path),
     async read(path, known) {
       const doc = { path };
       if (known !== undefined && (await ws.stat(doc)) === known) return 'unchanged';
@@ -54,9 +55,20 @@ export function corpusSource(ws: Workspace): CorpusSource {
 }
 
 const MD_EXT = /\.(md|markdown|mdown|mkd)$/i;
+const HTML_EXT = /\.html?$/i;
 
 export function isMarkdownName(name: string): boolean {
   return MD_EXT.test(name);
+}
+
+/** HTML documents are listed and shown too (#224), in a sandboxed frame (html-frame.ts). */
+export function isHtmlName(name: string): boolean {
+  return HTML_EXT.test(name);
+}
+
+/** A file the viewer lists: Markdown or HTML. */
+export function isDocName(name: string): boolean {
+  return isMarkdownName(name) || isHtmlName(name);
 }
 
 function stampOf(file: File): string {
@@ -121,7 +133,7 @@ async function scanDirectory(
         // Hidden folders are never entered, so they cost no reads and nothing of the limit.
         const path = `${prefix}${entry.name}`;
         if (!isDefaultSkippedDir(entry.name) && !isHiddenDir(path, hidden)) queue.push([entry as FileSystemDirectoryHandle, `${path}/`]);
-      } else if (isMarkdownName(entry.name)) {
+      } else if (isDocName(entry.name)) {
         found.push({ path: `${prefix}${entry.name}` });
       }
     }
@@ -176,7 +188,7 @@ export function fromFiles(files: File[], hidden: string[] = []): Workspace {
   const byPath = new Map<string, File>();
   for (const f of files) byPath.set(f.webkitRelativePath || f.name, f);
   const docs = [...byPath.keys()]
-    .filter((p) => isMarkdownName(p) && !inSkippedDir(p, hidden))
+    .filter((p) => isDocName(p) && !inSkippedDir(p, hidden))
     .sort()
     .map((path) => ({ path }));
   // A picked folder: every path starts with its name. Plain dropped files can't hide anything.
