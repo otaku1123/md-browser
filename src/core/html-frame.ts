@@ -93,8 +93,19 @@ function helperScript(scrollY: number, fragment: string): string {
       return;
     }
     cancel.call(e);
+    // The page's own handlers (window ones registered after this) see the click as it was: cancelled
+    // only if they cancel it themselves, so a router that checks defaultPrevented still takes it.
+    var mine = function () { return !!byPage && byPage.has(e); };
+    try {
+      Object.defineProperty(e, 'defaultPrevented', { configurable: true, get: mine });
+      Object.defineProperty(e, 'returnValue', {
+        configurable: true,
+        get: function () { return !mine(); },
+        set: function (v) { if (!v) e.preventDefault(); },
+      });
+    } catch (err) {}
     setTimeout(function () {
-      if (!byPage || !byPage.has(e)) post({ type: 'mdb-open', href: href });
+      if (!mine()) post({ type: 'mdb-open', href: href });
     }, 0);
   });
   var timer;
@@ -183,6 +194,15 @@ export async function prepareHtml(
     : isRelativeRef(baseHref)
       ? joinRef('index.html', baseHref.endsWith('/') ? `${baseHref}index.html` : baseHref)
       : null;
+  /** A remote base as an absolute URL; a protocol-relative "//cdn…" one is taken as https. */
+  let remoteBase: string | null = null;
+  if (SELF === null) {
+    try {
+      remoteBase = new URL(baseHref.startsWith('//') ? `https:${baseHref}` : baseHref).href;
+    } catch {
+      /* an unusable base: refs and links stay as written */
+    }
+  }
   /** A ref written in the document, as the loader takes it (null: not one of the folder's files). */
   const own = (ref: string | null) => (ref && SELF !== null && isRelativeRef(ref) ? joinRef(SELF, ref) : null);
 
@@ -231,19 +251,27 @@ export async function prepareHtml(
   ]);
 
   // Links follow the same base: the helper hands their href to the viewer as written, which
-  // resolves it against the document; a remote base makes them external links.
+  // resolves it against the document; a remote base makes them external links ("#…" ones too: in
+  // a tab they would leave the document for the base's page).
   if (baseHref) {
     for (const a of doc.querySelectorAll<HTMLAnchorElement | HTMLAreaElement>('a[href], area[href]')) {
       const href = a.getAttribute('href')!;
-      if (!isRelativeRef(href)) continue;
-      if (SELF !== null) a.setAttribute('href', joinRef(SELF, href));
-      else {
+      if (SELF !== null) {
+        if (isRelativeRef(href)) a.setAttribute('href', joinRef(SELF, href));
+      } else if (remoteBase && href && !/^[a-z][a-z0-9+.-]*:/i.test(href)) {
         try {
-          a.setAttribute('href', new URL(href, baseHref).href);
+          a.setAttribute('href', new URL(href, remoteBase).href);
         } catch {
-          /* an unusable base: leave the link as written */
+          /* not a URL even there: leave the link as written */
         }
       }
+    }
+    // In the frame the document's URL is the frame page's, so a kept base would resolve against the
+    // viewer's server. A relative one has done its work above: without it "#top" stays in the
+    // document. A remote one is kept, absolute, for the refs left to it.
+    for (const base of doc.querySelectorAll('base[href]')) {
+      if (SELF !== null) base.removeAttribute('href');
+      else if (remoteBase) base.setAttribute('href', remoteBase);
     }
   }
 

@@ -490,16 +490,16 @@ test('moves through the file sidebar with the keyboard', async ({ page }) => {
 test('shows an HTML document of the folder in a sandboxed frame, with its scripts and relative files', async ({ page }) => {
   await openSampleFolder(page);
   const html = [
-    '<!doctype html><html><head><title>Report</title><link rel="stylesheet" href="report.css"><script defer src="report.js"></script></head><body>',
-    '<h1>Report</h1><p id="ran">not run</p><p id="isolated"></p><p id="deferred"></p>',
+    '<!doctype html><html><head><title>Report</title><base href="report.html"><link rel="stylesheet" href="report.css"><script defer src="report.js"></script></head><body>',
+    '<h1>Report</h1><p id="ran">not run</p><p id="isolated"></p><p id="deferred"></p><a id="to-ran" href="#ran">to ran</a>',
     '<img id="img" src="../img/diagram.svg" alt="diagram">',
     '<a id="back" href="../README.md">back</a><a id="spa" href="other.html">spa</a><p id="routed"></p>',
     '<script>',
     "document.getElementById('ran').textContent = 'ran';",
     "var r = []; try { parent.document.title; r.push('parent'); } catch (e) {} try { localStorage.length; r.push('storage'); } catch (e) {}",
     "document.getElementById('isolated').textContent = r.length ? 'reached ' + r.join(',') : 'isolated';",
-    // A router of its own, on window: the viewer must leave this link to it.
-    "addEventListener('click', function (e) { if (e.target.id === 'spa') { e.preventDefault(); document.getElementById('routed').textContent = 'routed'; } });",
+    // A router of its own, on window, that skips clicks already cancelled: the viewer must leave this link to it.
+    "addEventListener('click', function (e) { if (e.defaultPrevented) return; if (e.target.id === 'spa') { e.preventDefault(); document.getElementById('routed').textContent = 'routed'; } });",
     '</script></body></html>',
   ].join('\n');
   await page.evaluate(async (text) => {
@@ -536,6 +536,15 @@ test('shows an HTML document of the folder in a sandboxed frame, with its script
   await page.waitForTimeout(200);
   await expect(page.locator('iframe.html-frame')).toHaveCount(1);
   await expect(page.locator('#mdb-status')).not.toHaveClass(/error/); // no "link not found" for other.html
+
+  // A "#…" link stays in the document, its <base href> notwithstanding (the frame page's URL isn't the file's).
+  await frame.locator('#to-ran').click();
+  await page.waitForTimeout(200);
+  await expect(frame.locator('h1')).toHaveText('Report v2');
+  // Reading the document with the viewer's DOMParser reports its <base> against the viewer's
+  // base-uri 'none' (the parsed copy's base URL isn't used); nothing else may be reported.
+  const violations = await page.evaluate(() => (window as unknown as { __cspViolations: string[] }).__cspViolations.splice(0));
+  for (const v of violations) expect(v).toMatch(/^base-uri /);
 
   // A relative link in the frame opens the folder's document in the viewer.
   await frame.locator('#back').click();

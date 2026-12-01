@@ -153,8 +153,17 @@ describe('prepareHtml', () => {
   it('resolves link hrefs against the <base href> too', async () => {
     const rel = parse(await prepareHtml('<base href="pages/"><a href="next.html#a">n</a><a href="../up.md">u</a><a href="#top">t</a>', null));
     expect(Array.from(rel.querySelectorAll('a'), (a) => a.getAttribute('href'))).toEqual(['pages/next.html#a', 'up.md', '#top']);
-    const remote = parse(await prepareHtml('<base href="https://example.com/docs/"><a href="next.html">n</a>', null));
-    expect(remote.querySelector('a')!.getAttribute('href')).toBe('https://example.com/docs/next.html');
+    // The relative base has done its work: kept, it would resolve "#top" against the frame page.
+    expect(rel.querySelector('base')!.hasAttribute('href')).toBe(false);
+    const remote = parse(await prepareHtml('<base href="https://example.com/docs/"><a href="next.html">n</a><a href="#top">t</a>', null));
+    expect(Array.from(remote.querySelectorAll('a'), (a) => a.getAttribute('href'))).toEqual([
+      'https://example.com/docs/next.html',
+      'https://example.com/docs/#top',
+    ]);
+    // A protocol-relative base is taken as https, for the links and the base itself.
+    const proto = parse(await prepareHtml('<base href="//cdn.example.com/docs/"><a href="next.html">n</a>', null));
+    expect(proto.querySelector('a')!.getAttribute('href')).toBe('https://cdn.example.com/docs/next.html');
+    expect(proto.querySelector('base')!.getAttribute('href')).toBe('https://cdn.example.com/docs/');
     const none = parse(await prepareHtml('<a href="next.html">n</a>', null));
     expect(none.querySelector('a')!.getAttribute('href')).toBe('next.html');
   });
