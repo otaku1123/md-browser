@@ -6,7 +6,9 @@ name: Tag release
 # push). A tag pushed with GITHUB_TOKEN starts no workflow of its own (workflow_dispatch is the one
 # kind of event the token may trigger), hence the explicit dispatch. Pushes to main that don't
 # change the version find the tag already there and do nothing; so does a tag pushed by hand
-# first, which runs Release through its own `push: tags` trigger.
+# first, which runs Release through its own `push: tags` trigger. A re-run (or a manual run) whose
+# tag is there already on this commit but has no GitHub Release yet starts Release again: the
+# dispatch of an earlier attempt failed after the tag was pushed.
 on:
   push:
     branches: [main]
@@ -21,6 +23,8 @@ concurrency:
 
 jobs:
   tag:
+    # Releases are made from main only; a manual run on develop (the default branch) does nothing.
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     env:
@@ -40,7 +44,19 @@ jobs:
           fi
           tag="v$version"
           if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
-            echo "$tag exists already: nothing to release"; exit 0
+            retry=false
+            if [ "$GITHUB_RUN_ATTEMPT" -gt 1 ] || [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+              if [ "$(git rev-parse "$tag^{commit}")" = "$GITHUB_SHA" ] && ! gh release view "$tag" >/dev/null 2>&1; then
+                retry=true
+              fi
+            fi
+            if [ "$retry" = true ]; then
+              echo "$tag is on this commit but was not released: starting Release again"
+              echo "tag=$tag" >> "$GITHUB_OUTPUT"
+            else
+              echo "$tag exists already: nothing to release"
+            fi
+            exit 0
           fi
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'

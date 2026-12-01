@@ -81,7 +81,7 @@ gh api -X PUT repos/otaku1123/md-browser/actions/permissions/selected-actions \
 2. Actions で Tag release ワークフローが成功し、`v<version>` タグが付いたことを確認する（`package.json` のバージョンにタグがまだないときだけタグを付ける。バージョンを上げていない `main` への push では何もしない）
 3. 続いて起動した Release ワークフローで、`release` と `store` の 2 つの job が成功したことを確認する
 
-Tag release が失敗したときは、タグを手で push する（Release ワークフローはタグの push でも動く）。
+Tag release が失敗したときは、タグを手で push する（Release ワークフローはタグの push でも動く）。タグは付いたのに Release の起動だけが失敗した場合は、Tag release を再実行する（タグがその commit にあり GitHub Release がまだなければ、Release を起動し直す）。
 
 ```sh
 git fetch && git tag -a v<version> origin/main -m "Release <version>" && git push origin v<version>
