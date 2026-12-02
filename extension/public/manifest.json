@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "__MSG_extName__",
   "short_name": "__MSG_extShortName__",
-  "version": "1.14.1",
+  "version": "1.15.0",
   "description": "__MSG_extDescription__",
   "default_locale": "en",
   "homepage_url": "https://github.com/otaku1123/md-browser",
@@ -49,5 +49,11 @@
         "file:///*"
       ]
     }
-  ]
+  ],
+  "sandbox": {
+    "pages": ["html-frame.html"]
+  },
+  "content_security_policy": {
+    "sandbox": "sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads; default-src * data: blob: 'unsafe-inline' 'unsafe-eval'"
+  }
 }

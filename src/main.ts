@@ -32,14 +32,16 @@ import { scanLimitStore } from './core/scan-limit';
 import { addHiddenDir, removeHiddenDir } from './core/hidden-dirs';
 import { loadHiddenDirs, saveHiddenDirs } from './core/hidden-dirs-store';
 import { loadFavorites, saveFavorites, toggleFavorite } from './core/favorites-store';
-import { findAnchor, isRelativeRef, refFragment, resolvePath, resolveImages } from './core/assets';
+import { findAnchor, isRelativeRef, refFragment, resolvePath, resolveImages, type AssetResolver } from './core/assets';
 import { applyThemeImages, watchThemeImages } from './core/theme-images';
+import { createHtmlFrame, prepareHtml, type AssetLoader, type HtmlFrame } from './core/html-frame';
 import {
   corpusSource,
   fromDirectoryHandle,
   fromFileHandle,
   fromFiles,
-  isMarkdownName,
+  isDocName,
+  isHtmlName,
   type DocEntry,
   type Workspace,
 } from './workspace';
@@ -72,7 +74,7 @@ const recentRoot = (w: Workspace) => w.folder ?? '';
 const docHistory = mountDocHistory((entry, scrollY) => {
   const doc = ws && recentRoot(ws) === entry.root ? ws.docs.find((d) => d.path === entry.path) : undefined;
   if (doc && doc.path !== currentDoc?.path) void showDoc(doc, { keepScroll: false, fromHistory: true, scrollY });
-});
+}, () => (htmlFrame ? htmlScrollY : window.scrollY));
 
 const fileTree = createFileTree(filesEl, openPath, {
   onHide: (dir) => queueSetHidden(dir, true),
@@ -98,6 +100,9 @@ let lastStamp = '';
 let lastText = '';
 let renderSeq = 0;
 let releaseAssets: () => void = () => {};
+/** The frame of the HTML document shown (null for Markdown), and where it was scrolled to. */
+let htmlFrame: HtmlFrame | null = null;
+let htmlScrollY = 0;
 let pollTimer: number | undefined;
 /** Handle behind the open workspace, kept so a reload can reopen it (null: can't be kept). */
 let recentHandle: RecentHandle | null = null;
@@ -125,30 +130,51 @@ async function showDoc(doc: DocEntry, opts: { keepScroll: boolean; line?: number
   }
 
   const assets = workspace.assetResolver(doc);
+  const isHtml = isHtmlName(doc.path);
   let staging: HTMLTemplateElement;
-  let tocItems: ReturnType<typeof renderMarkdown>['toc'];
-  let mediaDoc: Awaited<ReturnType<typeof loadMediaDoc>>;
+  let tocItems: ReturnType<typeof renderMarkdown>['toc'] = [];
+  let mediaDoc: Awaited<ReturnType<typeof loadMediaDoc>> | null = null;
+  let frame: HtmlFrame | null = null;
   try {
-    await loadHighlightLanguages(content.text);
-    const rendered = renderMarkdown(content.text);
-    tocItems = rendered.toc;
-    // Build off-DOM first so images and diagrams swap in without flicker.
-    // <template> content is inert, so images don't start loading unresolved relative URLs.
-    staging = document.createElement('template');
-    staging.innerHTML = rendered.html;
-    staging.content.prepend(printToc(tocItems));
-    // Before the refs are resolved: per-item sizes are keyed by the image refs as written.
-    prepareMediaSizes(staging.content);
-    // Folder name + path, like the hidden folders: browsers give no absolute path.
-    const media = loadMediaDoc(workspace.folder !== undefined ? `${workspace.folder}/${doc.path}` : doc.path);
-    applyThemeImages(staging.content); // reads the "#gh-…-mode-only" markers before the refs change
-    await resolveImages(staging.content, assets.resolve);
-    await renderDiagrams(staging.content);
-    await renderMath(staging.content);
-    addCopyButtons(staging.content);
-    prepareImageZoom(staging.content);
-    addHeadingLinks(staging.content, false);
-    mediaDoc = await media;
+    if (isHtml) {
+      // Its own look and scripts, in the sandboxed frame: none of the Markdown processing applies.
+      const html = await prepareHtml(content.text, htmlAssetLoader(assets.resolve), {
+        scrollY: opts.keepScroll && doc === currentDoc ? htmlScrollY : (opts.scrollY ?? 0),
+        fragment: opts.anchor,
+      });
+      staging = document.createElement('template');
+      if (seq === renderSeq) {
+        const shown: HtmlFrame = createHtmlFrame(html, doc.path, {
+          onOpen: (href) => openRelative(href),
+          onScroll: (y) => {
+            if (htmlFrame === shown) htmlScrollY = y;
+          },
+        });
+        frame = shown;
+        staging.content.append(shown.el);
+      }
+    } else {
+      await loadHighlightLanguages(content.text);
+      const rendered = renderMarkdown(content.text);
+      tocItems = rendered.toc;
+      // Build off-DOM first so images and diagrams swap in without flicker.
+      // <template> content is inert, so images don't start loading unresolved relative URLs.
+      staging = document.createElement('template');
+      staging.innerHTML = rendered.html;
+      staging.content.prepend(printToc(tocItems));
+      // Before the refs are resolved: per-item sizes are keyed by the image refs as written.
+      prepareMediaSizes(staging.content);
+      // Folder name + path, like the hidden folders: browsers give no absolute path.
+      const media = loadMediaDoc(workspace.folder !== undefined ? `${workspace.folder}/${doc.path}` : doc.path);
+      applyThemeImages(staging.content); // reads the "#gh-…-mode-only" markers before the refs change
+      await resolveImages(staging.content, assets.resolve);
+      await renderDiagrams(staging.content);
+      await renderMath(staging.content);
+      addCopyButtons(staging.content);
+      prepareImageZoom(staging.content);
+      addHeadingLinks(staging.content, false);
+      mediaDoc = await media;
+    }
   } catch (err) {
     // E.g. a lazy chunk (KaTeX, a highlight language) that failed to load. The page keeps what it
     // showed; the next change to the file, or opening the document again, tries again (the
@@ -162,15 +188,24 @@ async function showDoc(doc: DocEntry, opts: { keepScroll: boolean; line?: number
     return;
   }
   if (seq !== renderSeq) {
+    frame?.dispose();
     assets.release();
     return; // a newer render started meanwhile
   }
 
   const scrollY = window.scrollY;
+  // Where the document left was scrolled to, for its history entry: inside its frame for HTML.
+  const leftScrollY = htmlFrame ? htmlScrollY : scrollY;
   contentEl.replaceChildren(staging.content);
-  showMediaSizes(contentEl, mediaDoc);
+  contentEl.classList.toggle('html-doc', isHtml);
+  htmlFrame?.dispose();
+  htmlFrame = frame;
+  if (doc !== currentDoc) htmlScrollY = isHtml ? (opts.scrollY ?? 0) : 0;
+  if (mediaDoc) showMediaSizes(contentEl, mediaDoc);
+  // The inlined assets are copies (data: URLs): the resolver's URLs can go right away.
+  if (isHtml) assets.release();
   releaseAssets();
-  releaseAssets = assets.release;
+  releaseAssets = isHtml ? () => {} : assets.release;
   if (currentDoc !== doc) {
     toc.reset();
     toc.setDoc(`${recentRoot(workspace)}/${doc.path}`);
@@ -178,12 +213,12 @@ async function showDoc(doc: DocEntry, opts: { keepScroll: boolean; line?: number
     jumpLine = null;
     if (recentHandle) void saveRecent({ handle: recentHandle, docPath: doc.path });
     noteRecentDoc(recentRoot(workspace), doc.path);
-    if (!opts.fromHistory) docHistory.show({ root: recentRoot(workspace), path: doc.path }, scrollY);
+    if (!opts.fromHistory) docHistory.show({ root: recentRoot(workspace), path: doc.path }, leftScrollY);
   }
   currentDoc = doc;
   lastStamp = content.stamp;
   lastText = content.text;
-  corpus?.put(doc.path, content.text, content.stamp);
+  if (!isHtml) corpus?.put(doc.path, content.text, content.stamp);
   sourceView.setSource(content.text);
   toc.render(tocItems);
   window.scrollTo(0, opts.keepScroll ? scrollY : (opts.scrollY ?? 0));
@@ -221,7 +256,7 @@ async function openWorkspace(next: Workspace, opts: { handle?: RecentHandle; doc
   // nothing to watch (a failed first render would otherwise leave poll() on the old document).
   currentDoc = null;
   corpus = createSearchCorpus({
-    paths: () => ws?.docs.map((d) => d.path) ?? [],
+    paths: () => (ws ? corpusSource(ws).paths() : []),
     read: (path, known) => (ws ? corpusSource(ws).read(path, known) : Promise.reject(new Error('no folder'))),
   });
   searchPanel.setAvailable(true);
@@ -388,13 +423,13 @@ async function filesWorkspace(files: File[]): Promise<Workspace> {
   return hidden.length && all.rescan ? all.rescan(hidden) : all;
 }
 
-const MD_ACCEPT = { 'text/markdown': ['.md', '.markdown', '.mdown', '.mkd'] };
+const DOC_ACCEPT = { 'text/markdown': ['.md', '.markdown', '.mdown', '.mkd'], 'text/html': ['.html', '.htm'] };
 
 async function pickFile(): Promise<void> {
   if (window.showOpenFilePicker) {
     try {
       const [handle] = await window.showOpenFilePicker({
-        types: [{ description: 'Markdown', accept: MD_ACCEPT }],
+        types: [{ description: 'Markdown / HTML', accept: DOC_ACCEPT }],
       });
       await openWorkspace(fromFileHandle(handle), { handle });
     } catch (err) {
@@ -427,7 +462,7 @@ function pickWithInput(directory: boolean): Promise<File[]> {
     const input = document.createElement('input');
     input.type = 'file';
     if (directory) input.webkitdirectory = true;
-    else input.accept = '.md,.markdown,.mdown,.mkd,text/markdown';
+    else input.accept = '.md,.markdown,.mdown,.mkd,text/markdown,.html,.htm,text/html';
     input.addEventListener('change', () => resolve(Array.from(input.files ?? [])));
     input.addEventListener('cancel', () => resolve([]));
     input.click();
@@ -452,7 +487,7 @@ async function handleDrop(e: DragEvent): Promise<void> {
     return;
   }
   const mdHandle = handles.find(
-    (h): h is FileSystemFileHandle => h.kind === 'file' && isMarkdownName(h.name),
+    (h): h is FileSystemFileHandle => h.kind === 'file' && isDocName(h.name),
   );
   if (mdHandle) {
     await openWorkspace(fromFileHandle(mdHandle), { handle: mdHandle });
@@ -631,7 +666,8 @@ if (import.meta.env.VITE_DEPLOY_ENV === 'dev') {
 mountFontSettings(document.querySelector<HTMLElement>('.toolbar')!, {
   onScanLimitChange: () => void rescanFolder(),
   exportTarget: () => {
-    if (!currentDoc) return null;
+    // An HTML document is already one file: nothing to export.
+    if (!currentDoc || isHtmlName(currentDoc.path)) return null;
     const name = currentDoc.path.slice(currentDoc.path.lastIndexOf('/') + 1);
     return { root: contentEl, name, title: contentEl.querySelector('h1')?.textContent?.trim() || name };
   },
@@ -650,7 +686,7 @@ function openHit(path: string, hit: SearchHit, query: string): void {
 
 const searchPanel = mountSearchPanel(document.querySelector<HTMLElement>('.toolbar')!, {
   corpus: () => corpus,
-  current: () => (currentDoc ? { path: currentDoc.path, text: lastText } : null),
+  current: () => (currentDoc && !isHtmlName(currentDoc.path) ? { path: currentDoc.path, text: lastText } : null),
   truncated: () => !!ws?.truncatedAt,
   onOpen: openHit,
   onClose: () => {
@@ -683,6 +719,27 @@ $('mdb-open-dir').addEventListener('click', pickDirectory);
 
 void restoreRecent();
 
+/** A relative link in the open document (Markdown, or an HTML document's frame): another document of the folder. */
+function openRelative(href: string): void {
+  if (!ws || !currentDoc) return;
+  const path = resolvePath(currentDoc.path, href);
+  const doc = path ? ws.docs.find((d) => d.path === path) : undefined;
+  if (doc) {
+    void showDoc(doc, { keepScroll: false, anchor: refFragment(href) });
+  } else {
+    setStatus(t('linkNotFound', { href }), 'error');
+  }
+}
+
+/** Reads the files an HTML document refers to through the resolver's (blob:) URLs, for inlining. */
+function htmlAssetLoader(resolve: AssetResolver | null): AssetLoader | null {
+  if (!resolve) return null;
+  return async (ref) => {
+    const url = await resolve(ref);
+    return url ? (await fetch(url)).blob() : null;
+  };
+}
+
 contentEl.addEventListener('click', (e) => {
   const a = (e.target as HTMLElement).closest<HTMLAnchorElement>('a[href]');
   if (!a) return;
@@ -693,16 +750,8 @@ contentEl.addEventListener('click', (e) => {
     a.rel = 'noopener noreferrer';
     return;
   }
-  // Relative link to another Markdown file inside the opened folder.
   e.preventDefault();
-  if (!ws || !currentDoc) return;
-  const path = resolvePath(currentDoc.path, href);
-  const doc = path ? ws.docs.find((d) => d.path === path) : undefined;
-  if (doc) {
-    void showDoc(doc, { keepScroll: false, anchor: refFragment(href) });
-  } else {
-    setStatus(t('linkNotFound', { href }), 'error');
-  }
+  openRelative(href);
 });
 
 document.addEventListener('visibilitychange', () => {

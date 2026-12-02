@@ -2,6 +2,8 @@ name: Release
 
 # Pushing a vX.Y.Z tag builds the extension zip, attaches it to a GitHub Release, then uploads it
 # to the Chrome Web Store and submits it for review (published automatically once approved).
+# The tag is normally made by tag-release.yml when a new version reaches main, which then starts
+# this workflow by workflow_dispatch with store=true (its own tag push starts nothing).
 # When the store listing text (docs/store/listing.md) changed since the previous release, the zip
 # is only uploaded: the listing is updated by hand in the developer dashboard, then submitted there
 # (or with this workflow and submit=only). Run it manually with an existing tag to (re)create the

@@ -9,11 +9,11 @@
 - Chrome ウェブストアのデベロッパー登録が済んでいる（登録料 $5、一度だけ）
 - Google アカウントで 2 段階認証が有効になっている
 - リリース PR（`develop` → `main`）がマージ済み。リリース PR では CI の `release-check` ジョブ（`scripts/release-check.mjs`）が、バージョンの上げ忘れ、manifest の権限面の変更、ストア用 zip のサイズ増（+25% 超）、名前・概要の文字数上限を検査する。権限面を意図して変えるときは PR に `store-permissions` ラベルを付け、本書の権限説明と `privacy.html` を更新する
-- 提出するコミットに `v<version>` タグを付けて push 済み（ストアの版とコードを対応づけるため）
+- 提出するコミットに `v<version>` タグが付いている（ストアの版とコードを対応づけるため）。リリース PR をマージすると Tag release ワークフロー（`.github/workflows/tag-release.yml`）が付ける。失敗したときは手で push する
   ```sh
   git fetch && git tag -a v<version> origin/main -m "Release <version>" && git push origin v<version>
   ```
-- タグの push で動く Release ワークフロー（`.github/workflows/release.yml`）が成功し、GitHub Release に `md-browser-<version>.zip` が添付されている。それを `release/` にダウンロード済み
+- タグで動く Release ワークフロー（`.github/workflows/release.yml`）が成功し、GitHub Release に `md-browser-<version>.zip` が添付されている。それを `release/` にダウンロード済み
   ```sh
   gh release download v<version> -p '*.zip' -D release
   ```
@@ -26,7 +26,7 @@
 
 | 項目 | 値 |
 |---|---|
-| アップロードするファイル | `release/md-browser-1.14.1.zip` |
+| アップロードするファイル | `release/md-browser-1.15.0.zip` |
 | バージョン | `extension/public/manifest.json` の `version`。更新するたびに上げる |
 
 ## 2. ストア掲載情報（Store listing）
@@ -77,10 +77,11 @@ FEATURES
 • Open in editor: a toolbar button opens the file in VS Code, Cursor or a custom URL scheme at the line you are reading (off by default)
 • Tab icon shows which tabs are rendered by MD Browser, and marks files that changed (or can't be read) while the tab was in the background
 • Built-in viewer (click the toolbar icon) to open files or whole folders, with a collapsible file tree and the folder name in the toolbar; a list of recently opened files and folders, and an adjustable scan limit for very large folders
+• HTML files in a folder opened in the viewer are shown as they were made, with their own styles and scripts, in an isolated frame that can't reach the extension or your other files; their links to the folder's other documents open in the viewer
 • Report a bug or suggest an idea from the settings panel: it opens a GitHub issue form, and nothing is sent unless you submit it
 
 PRIVACY
-Everything runs locally in your browser. No data is collected or sent anywhere, and there are no analytics. The extension only reads the Markdown file you are viewing and, for the file sidebar, the names of the files in that file's folder and below; their contents are read only when you search the folder, in the page and in memory only — nothing is indexed or saved. Saving a document as HTML reads the images it shows from that folder and its subfolders once, to embed them in the saved file; a PlantUML diagram's !include reads .puml files from there the same way, and, only if you switch it on in the display settings, a .md-browser.css in the document's folder or the root folder styles the document.
+Everything runs locally in your browser. No data is collected or sent anywhere, and there are no analytics. The extension only reads the Markdown file you are viewing and, for the file sidebar, the names of the files in that file's folder and below; their contents are read only when you search the folder, in the page and in memory only — nothing is indexed or saved. Saving a document as HTML reads the images it shows from that folder and its subfolders once, to embed them in the saved file; a PlantUML diagram's !include reads .puml files from there the same way, and, only if you switch it on in the display settings, a .md-browser.css in the document's folder or the root folder styles the document. In the viewer, an HTML file of the folder you opened is shown in an isolated frame together with the images, stylesheets and scripts it uses from that folder; anything it loads from the internet (images, fonts, scripts) is loaded by your browser, as in a normal tab.
 
 SETUP (important)
 Chrome requires one extra step for extensions that read local files:
@@ -126,10 +127,11 @@ MD Browser は、パソコン上の Markdown ファイルを Chrome で読みや
 • エディタで開く: ツールバーのボタンで、読んでいる行から VS Code / Cursor / 任意の URL スキームのエディタでファイルを開く（既定はオフ）
 • タブのアイコンで MD Browser が表示しているタブがひと目でわかり、裏のタブでファイルが更新された（または読めなくなった）ことも表示
 • ツールバーのアイコンから開けるビューアー（ファイル・フォルダ単位で表示、折りたためるファイルツリーとフォルダ名の表示付き。最近開いたファイル・フォルダの一覧。大きなフォルダの走査上限は変更可能）
+• ビューアーで開いたフォルダの HTML ファイルも、作られたままの見た目で表示（文書自身のスタイルとスクリプトが動作。拡張機能や他のファイルには触れられない隔離された枠の中で表示し、フォルダ内の他の文書へのリンクはビューアーで開く）
 • 設定パネルから不具合の報告や要望の投稿ができる（GitHub の Issue フォームが開きます。送信するまで何も送られません）
 
 プライバシー
-すべての処理はブラウザ内で完結します。データの収集・送信やアクセス解析は一切行いません。拡張機能が読み込むのは、表示中の Markdown ファイルと、ファイル一覧のサイドバー用に、そのファイルがあるフォルダとその下にあるファイルの名前だけです（フォルダ内の全文検索ではそれらの Markdown ファイルの本文を、HTML として保存するときは文書が表示している同じフォルダ以下の画像を、PlantUML 図の !include では同じフォルダ以下の .puml ファイルを、表示設定で有効にした場合に限り文書のフォルダまたは起点フォルダの .md-browser.css を、ページに表示するためだけに読みます）。
+すべての処理はブラウザ内で完結します。データの収集・送信やアクセス解析は一切行いません。拡張機能が読み込むのは、表示中の Markdown ファイルと、ファイル一覧のサイドバー用に、そのファイルがあるフォルダとその下にあるファイルの名前だけです（フォルダ内の全文検索ではそれらの Markdown ファイルの本文を、HTML として保存するときは文書が表示している同じフォルダ以下の画像を、PlantUML 図の !include では同じフォルダ以下の .puml ファイルを、表示設定で有効にした場合に限り文書のフォルダまたは起点フォルダの .md-browser.css を、ページに表示するためだけに読みます）。ビューアーで開いたフォルダの HTML ファイルは、そのフォルダにある画像・スタイルシート・スクリプトとともに、隔離された枠の中で表示します。文書がインターネットから読み込むもの（画像・フォント・スクリプトなど）は、通常のタブと同じくブラウザが読み込みます。
 
 初期設定（重要）
 ローカルファイルを読む拡張機能には、Chrome の仕様で次の設定が必要です。
@@ -155,7 +157,7 @@ MD Browser は、パソコン上の Markdown ファイルを Chrome で読みや
 ### 単一用途の説明（Single purpose）
 
 ```text
-Render local Markdown (.md) files opened in Chrome as formatted documents with a table of contents and Mermaid diagrams, and re-render them when the file changes. It can also list the other Markdown files in the same folder in a sidebar and search their text.
+Render local Markdown (.md) files opened in Chrome as formatted documents with a table of contents and Mermaid diagrams, and re-render them when the file changes. It can also list the other Markdown files in the same folder in a sidebar and search their text, and its viewer shows the HTML files of a folder the user opens.
 ```
 
 ### ホスト権限（Host permissions）
@@ -177,6 +179,11 @@ Stores the user's display preferences (theme, text size, content width, image an
 ### リモートコード（Remote code）
 
 - **No, I am not using remote code**（Mermaid などのライブラリも含め、すべてのコードをパッケージに同梱）
+- 1.15.0 から、ビューアーで開いたフォルダの HTML ファイルを、文書自身のスクリプトごと sandbox ページ（`html-frame.html`、manifest の `sandbox`）で表示する。文書が `<script src="https://…">` で読み込むスクリプトもそこで動くが、これはユーザーの文書の内容で、拡張機能のコードではない。sandbox ページは拡張機能の API・ストレージ・他のファイルに触れられない。審査で聞かれたときは次の文面で返信する
+
+  ```text
+  All of the extension's own code is included in the package; nothing is downloaded and run as part of the extension. Since 1.15.0 the bundled viewer can show an HTML file from a folder the user picked, as it was made, including the file's own scripts. It is displayed in a sandboxed page (manifest "sandbox", html-frame.html) inside an iframe without allow-same-origin, so it runs in an opaque origin with no access to any chrome.* API, the extension's storage, its pages or the user's other files. Scripts that such a user document loads from the internet are part of the user's document, loaded by the browser as they would be in a normal tab; the extension never fetches or executes remote code itself.
+  ```
 
 ### データの使用（Data usage）
 

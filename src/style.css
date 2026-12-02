@@ -1210,3 +1210,17 @@ div.media-frame.media-ready { width: fit-content; max-width: 100%; margin-inline
 .export-toc summary { cursor: pointer; font-weight: 600; }
 .export-toc .toc-list { margin-top: 8px; }
 .export-toc a { color: var(--accent); }
+
+/* An HTML document (#224): its own page in a sandboxed frame filling the content area. */
+.content.html-doc {
+  max-width: none;
+  padding: 0;
+}
+.html-frame {
+  display: block;
+  width: 100%;
+  height: calc(100vh - var(--toolbar-h));
+  border: 0;
+  /* The document's own background; a page that sets none is white, as in a browser tab. */
+  background: #fff;
+}

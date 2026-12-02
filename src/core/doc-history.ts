@@ -40,8 +40,15 @@ function stampOf(state: unknown): Stamp | null {
   return s && typeof s.id === 'string' && typeof s.root === 'string' && typeof s.path === 'string' ? { id: s.id, root: s.root, path: s.path } : null;
 }
 
-/** `onPop` is called when the user goes back or forward to a document: show it, scrolled to `scrollY` when known. */
-export function mountDocHistory(onPop: (entry: DocEntry, scrollY: number | undefined) => void): DocHistory {
+/**
+ * `onPop` is called when the user goes back or forward to a document: show it, scrolled to `scrollY`
+ * when known. `scrollOf` says where the document shown is scrolled to (the page, unless it scrolls
+ * inside a frame of its own).
+ */
+export function mountDocHistory(
+  onPop: (entry: DocEntry, scrollY: number | undefined) => void,
+  scrollOf: () => number = () => window.scrollY,
+): DocHistory {
   // Scroll positions by entry id, in memory: the entries survive a reload, the positions need not.
   const scrolls = new Map<string, number>();
   const session = Math.random().toString(36).slice(2);
@@ -63,7 +70,7 @@ export function mountDocHistory(onPop: (entry: DocEntry, scrollY: number | undef
       adopt();
       return;
     }
-    if (current) scrolls.set(current.id, window.scrollY); // the content is still the document left
+    if (current) scrolls.set(current.id, scrollOf()); // the content is still the document left
     current = next;
     onPop({ root: next.root, path: next.path }, scrolls.get(next.id));
   };

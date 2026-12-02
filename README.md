@@ -33,6 +33,7 @@ Markdown ファイルをブラウザでプレビューする静的 Web アプリ
 - GFM 相当の Markdown（表・タスクリスト・約 120 言語のコードハイライト）、アラート記法、Front matter、脚注、絵文字ショートコード
 - Mermaid / PlantUML 図と KaTeX 数式。すべてブラウザ内で描画し、クリックで拡大、SVG / PNG で保存
 - 相対パスの画像とリンク、GitHub と同じテーマ別画像、ファイル保存時の自動再描画（Chrome / Edge）
+- フォルダ内の HTML ファイルも元の見た目のまま表示（スクリプトはサンドボックス内で実行）
 
 **ナビゲーション**
 
@@ -149,7 +150,7 @@ npm run ext:try -- --watch           # ソースを変えるたびに再ビル�
 npm run pack:ext    # release/md-browser-<version>.zip を作成
 ```
 
-`main` 上のコミットに `v<version>` タグを付けて push すると、Release ワークフローが同じ zip を作って GitHub Release に添付する。
+新しいバージョンが `main` に入ると、Tag release ワークフローが `v<version>` タグを付け、Release ワークフローが同じ zip を作って GitHub Release に添付する（タグを手で push しても動く）。
 
 同梱しているライブラリのライセンス表記は、ビルド時に `THIRD_PARTY_NOTICES.txt`（拡張機能は zip の直下、Web 版はサイトの直下）として自動生成される（`scripts/vite-third-party-notices.ts`）。実際にバンドルされたパッケージだけが載る。
 

@@ -485,6 +485,111 @@ test('moves through the file sidebar with the keyboard', async ({ page }) => {
   await expect(docsFolder).toHaveJSProperty('open', true);
 });
 
+// #224: HTML documents in the folder are listed and shown as they are, scripts included, in a
+// sandboxed frame that can't reach the viewer.
+test('shows an HTML document of the folder in a sandboxed frame, with its scripts and relative files', async ({ page }) => {
+  await openSampleFolder(page);
+  const html = [
+    '<!doctype html><html><head><title>Report</title><base href="report.html"><link rel="stylesheet" href="report.css"><script defer src="report.js"></script></head><body>',
+    '<h1>Report</h1><p id="ran">not run</p><p id="isolated"></p><p id="deferred"></p><a id="to-ran" href="#ran">to ran</a>',
+    '<img id="img" src="../img/diagram.svg" alt="diagram">',
+    '<a id="back" href="../README.md">back</a><a id="spa" href="other.html">spa</a><p id="routed"></p>',
+    '<script>',
+    "document.getElementById('ran').textContent = 'ran';",
+    "var r = []; try { parent.document.title; r.push('parent'); } catch (e) {} try { localStorage.length; r.push('storage'); } catch (e) {}",
+    "document.getElementById('isolated').textContent = r.length ? 'reached ' + r.join(',') : 'isolated';",
+    // A router of its own, on window, that skips clicks already cancelled: the viewer must leave this link to it.
+    "addEventListener('click', function (e) { if (e.defaultPrevented) return; if (e.target.id === 'spa') { e.preventDefault(); document.getElementById('routed').textContent = 'routed'; } });",
+    '</script></body></html>',
+  ].join('\n');
+  await page.evaluate(async (text) => {
+    const w = window as unknown as { __writeFile(rel: string, text: string): Promise<void> };
+    await w.__writeFile('docs/report.css', 'h1 { color: rgb(0, 128, 0); } body { background: url(../img/diagram.svg) no-repeat; }');
+    await w.__writeFile('docs/report.js', "document.getElementById('deferred').textContent = 'deferred ran';");
+    await w.__writeFile('docs/report.html', text);
+    window.dispatchEvent(new Event('focus'));
+  }, html);
+  await page.locator('#mdb-files details[data-dir="docs"] summary').click();
+  await page.locator('#mdb-files').getByRole('button', { name: 'report.html', exact: true }).click();
+
+  const frame = page.frameLocator('iframe.html-frame');
+  await expect(frame.locator('h1')).toHaveText('Report');
+  await expect(frame.locator('#ran')).toHaveText('ran');
+  await expect(frame.locator('#isolated')).toHaveText('isolated');
+  await expect(frame.locator('h1')).toHaveCSS('color', 'rgb(0, 128, 0)'); // the relative stylesheet, inlined
+  await expect(frame.locator('body')).toHaveCSS('background-image', /^url\("data:image\/svg/); // and its own url()
+  await expect(frame.locator('#deferred')).toHaveText('deferred ran'); // a local script keeps its defer
+  await expect.poll(() => frame.locator('#img').evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
+  await expect(page.locator('iframe.html-frame')).toHaveAttribute('sandbox', /allow-scripts/);
+  await expect(page.locator('iframe.html-frame')).not.toHaveAttribute('sandbox', /allow-same-origin/);
+  await expect(page).toHaveTitle(/^report\.html/);
+
+  // Auto-reload: a saved change shows up.
+  await page.evaluate(async (text) => {
+    await (window as unknown as { __writeFile(rel: string, text: string): Promise<void> }).__writeFile('docs/report.html', text);
+  }, html.replace('<h1>Report</h1>', '<h1>Report v2</h1>'));
+  await expect(frame.locator('h1')).toHaveText('Report v2');
+
+  // A link the document's own (window) click handler takes stays in the document.
+  await frame.locator('#spa').click();
+  await expect(frame.locator('#routed')).toHaveText('routed');
+  await page.waitForTimeout(200);
+  await expect(page.locator('iframe.html-frame')).toHaveCount(1);
+  await expect(page.locator('#mdb-status')).not.toHaveClass(/error/); // no "link not found" for other.html
+
+  // A "#…" link stays in the document, its <base href> notwithstanding (the frame page's URL isn't the file's).
+  await frame.locator('#to-ran').click();
+  await page.waitForTimeout(200);
+  await expect(frame.locator('h1')).toHaveText('Report v2');
+  // Reading the document with the viewer's DOMParser reports its <base> against the viewer's
+  // base-uri 'none' (the parsed copy's base URL isn't used); nothing else may be reported.
+  const violations = await page.evaluate(() => (window as unknown as { __cspViolations: string[] }).__cspViolations.splice(0));
+  for (const v of violations) expect(v).toMatch(/^base-uri /);
+
+  // A relative link in the frame opens the folder's document in the viewer.
+  await frame.locator('#back').click();
+  await expect(page.locator('.markdown-body h1')).toHaveText('MD Browser サンプル');
+  await expect(page.locator('iframe.html-frame')).toHaveCount(0);
+});
+
+test('comes back to an HTML document where its frame was scrolled', async ({ page }) => {
+  await openSampleFolder(page);
+  const html = `<!doctype html><html><body><h1>Long</h1>${'<p>line</p>'.repeat(400)}<a id="back" href="../README.md">back</a></body></html>`;
+  await page.evaluate(async (text) => {
+    await (window as unknown as { __writeFile(rel: string, text: string): Promise<void> }).__writeFile('docs/long.html', text);
+    window.dispatchEvent(new Event('focus'));
+  }, html);
+  await page.locator('#mdb-files details[data-dir="docs"] summary').click();
+  await page.locator('#mdb-files').getByRole('button', { name: 'long.html', exact: true }).click();
+  const frame = page.frameLocator('iframe.html-frame');
+  await expect(frame.locator('h1')).toHaveText('Long');
+  await frame.locator('body').evaluate(() => window.scrollTo(0, 1500));
+  await page.waitForTimeout(400); // the frame reports its position after 150 ms without scrolling
+  await page.locator('#mdb-files').getByRole('button', { name: 'README.md', exact: true }).click();
+  await expect(page.locator('.markdown-body h1')).toHaveText('MD Browser サンプル');
+  await page.goBack();
+  await expect(frame.locator('h1')).toHaveText('Long');
+  await expect.poll(() => frame.locator('body').evaluate(() => window.scrollY)).toBe(1500);
+});
+
+// The frame page only takes a document inside the viewer's sandboxed iframe: opened on its own or
+// framed without the sandbox it would share the viewer's origin (its storage and folder handles).
+test('the HTML frame page ignores documents outside the sandbox', async ({ page }) => {
+  await page.goto('/html-frame.html');
+  const ran = await page.evaluate(async () => {
+    const frame = document.createElement('iframe');
+    frame.src = '/html-frame.html'; // same origin, no sandbox
+    document.body.append(frame);
+    await new Promise((r) => frame.addEventListener('load', r, { once: true }));
+    const html = '<p id="x">written</p><script>parent.__ran = true</script>';
+    window.postMessage({ type: 'mdb-html', html }, '*');
+    frame.contentWindow!.postMessage({ type: 'mdb-html', html }, '*');
+    await new Promise((r) => setTimeout(r, 300));
+    return { top: !!document.getElementById('x'), framed: !!frame.contentDocument!.getElementById('x'), script: !!(window as { __ran?: boolean }).__ran };
+  });
+  expect(ran).toEqual({ top: false, framed: false, script: false });
+});
+
 // #109: files added outside show up when the user comes back to the tab, on the same document.
 test('lists the folder again when the user comes back to the tab', async ({ page }) => {
   await openSampleFolder(page);
