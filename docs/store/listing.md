@@ -26,7 +26,7 @@
 
 | 項目 | 値 |
 |---|---|
-| アップロードするファイル | `release/md-browser-1.15.0.zip` |
+| アップロードするファイル | `release/md-browser-1.15.1.zip` |
 | バージョン | `extension/public/manifest.json` の `version`。更新するたびに上げる |
 
 ## 2. ストア掲載情報（Store listing）
@@ -81,7 +81,7 @@ FEATURES
 • Report a bug or suggest an idea from the settings panel: it opens a GitHub issue form, and nothing is sent unless you submit it
 
 PRIVACY
-Everything runs locally in your browser. No data is collected or sent anywhere, and there are no analytics. The extension only reads the Markdown file you are viewing and, for the file sidebar, the names of the files in that file's folder and below; their contents are read only when you search the folder, in the page and in memory only — nothing is indexed or saved. Saving a document as HTML reads the images it shows from that folder and its subfolders once, to embed them in the saved file; a PlantUML diagram's !include reads .puml files from there the same way, and, only if you switch it on in the display settings, a .md-browser.css in the document's folder or the root folder styles the document. In the viewer, an HTML file of the folder you opened is shown in an isolated frame together with the images, stylesheets and scripts it uses from that folder; anything it loads from the internet (images, fonts, scripts) is loaded by your browser, as in a normal tab.
+Everything runs locally in your browser. No data is collected or sent anywhere, and there are no analytics. The extension only reads the Markdown file you are viewing and, for the file sidebar, the names of the files in that file's folder and below; their contents are read only when you search the folder, in the page and in memory only — nothing is indexed or saved. Saving a document as HTML reads the images it shows from that folder and its subfolders once, to embed them in the saved file; a PlantUML diagram's !include reads .puml files from there the same way, and, only if you switch it on in the display settings, a .md-browser.css in the document's folder or the root folder styles the document. In the viewer, an HTML file of the folder you opened is shown in an isolated frame together with the images, stylesheets and scripts it uses from that folder; images, stylesheets and fonts it loads from the internet are loaded by your browser, as in a normal tab, but scripts from the internet are not run.
 
 SETUP (important)
 Chrome requires one extra step for extensions that read local files:
@@ -131,7 +131,7 @@ MD Browser は、パソコン上の Markdown ファイルを Chrome で読みや
 • 設定パネルから不具合の報告や要望の投稿ができる（GitHub の Issue フォームが開きます。送信するまで何も送られません）
 
 プライバシー
-すべての処理はブラウザ内で完結します。データの収集・送信やアクセス解析は一切行いません。拡張機能が読み込むのは、表示中の Markdown ファイルと、ファイル一覧のサイドバー用に、そのファイルがあるフォルダとその下にあるファイルの名前だけです（フォルダ内の全文検索ではそれらの Markdown ファイルの本文を、HTML として保存するときは文書が表示している同じフォルダ以下の画像を、PlantUML 図の !include では同じフォルダ以下の .puml ファイルを、表示設定で有効にした場合に限り文書のフォルダまたは起点フォルダの .md-browser.css を、ページに表示するためだけに読みます）。ビューアーで開いたフォルダの HTML ファイルは、そのフォルダにある画像・スタイルシート・スクリプトとともに、隔離された枠の中で表示します。文書がインターネットから読み込むもの（画像・フォント・スクリプトなど）は、通常のタブと同じくブラウザが読み込みます。
+すべての処理はブラウザ内で完結します。データの収集・送信やアクセス解析は一切行いません。拡張機能が読み込むのは、表示中の Markdown ファイルと、ファイル一覧のサイドバー用に、そのファイルがあるフォルダとその下にあるファイルの名前だけです（フォルダ内の全文検索ではそれらの Markdown ファイルの本文を、HTML として保存するときは文書が表示している同じフォルダ以下の画像を、PlantUML 図の !include では同じフォルダ以下の .puml ファイルを、表示設定で有効にした場合に限り文書のフォルダまたは起点フォルダの .md-browser.css を、ページに表示するためだけに読みます）。ビューアーで開いたフォルダの HTML ファイルは、そのフォルダにある画像・スタイルシート・スクリプトとともに、隔離された枠の中で表示します。文書がインターネットから読み込む画像・スタイルシート・フォントは、通常のタブと同じくブラウザが読み込みますが、インターネットから読み込むスクリプトは実行しません。
 
 初期設定（重要）
 ローカルファイルを読む拡張機能には、Chrome の仕様で次の設定が必要です。
@@ -179,10 +179,10 @@ Stores the user's display preferences (theme, text size, content width, image an
 ### リモートコード（Remote code）
 
 - **No, I am not using remote code**（Mermaid などのライブラリも含め、すべてのコードをパッケージに同梱）
-- 1.15.0 から、ビューアーで開いたフォルダの HTML ファイルを、文書自身のスクリプトごと sandbox ページ（`html-frame.html`、manifest の `sandbox`）で表示する。文書が `<script src="https://…">` で読み込むスクリプトもそこで動くが、これはユーザーの文書の内容で、拡張機能のコードではない。sandbox ページは拡張機能の API・ストレージ・他のファイルに触れられない。審査で聞かれたときは次の文面で返信する
+- 1.15.0 から、ビューアーで開いたフォルダの HTML ファイルを、文書自身のスクリプトごと sandbox ページ（`html-frame.html`、manifest の `sandbox`）で表示する。sandbox ページは拡張機能の API・ストレージ・他のファイルに触れられない。1.15.1 から、sandbox の CSP（manifest の `content_security_policy.sandbox`）の `script-src` を `'self' data: blob: 'unsafe-inline' 'unsafe-eval'` に絞り、文書が `<script src="https://…">` で読み込むスクリプトは実行しない（文書内のスクリプトと、同じフォルダのスクリプトを `data:` URL に埋め込んだものだけが動く）。審査で聞かれたときは次の文面で返信する
 
   ```text
-  All of the extension's own code is included in the package; nothing is downloaded and run as part of the extension. Since 1.15.0 the bundled viewer can show an HTML file from a folder the user picked, as it was made, including the file's own scripts. It is displayed in a sandboxed page (manifest "sandbox", html-frame.html) inside an iframe without allow-same-origin, so it runs in an opaque origin with no access to any chrome.* API, the extension's storage, its pages or the user's other files. Scripts that such a user document loads from the internet are part of the user's document, loaded by the browser as they would be in a normal tab; the extension never fetches or executes remote code itself.
+  All of the extension's own code is included in the package; nothing is downloaded and run as part of the extension. The bundled viewer can show an HTML file from a folder the user picked, as it was made, including the file's own inline scripts and the scripts it uses from that same local folder. It is displayed in a sandboxed page (manifest "sandbox", html-frame.html) inside an iframe without allow-same-origin, so it runs in an opaque origin with no access to any chrome.* API, the extension's storage, its pages or the user's other files. The sandbox's Content Security Policy limits script-src to 'self', data: and blob: (plus inline scripts), so scripts from the internet are blocked: no remotely hosted code is loaded or run, neither by the extension nor by a document it shows.
   ```
 
 ### データの使用（Data usage）
