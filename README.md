@@ -150,7 +150,7 @@ npm run ext:try -- --watch           # ソースを変えるたびに再ビル�
 npm run pack:ext    # release/md-browser-<version>.zip を作成
 ```
 
-`main` 上のコミットに `v<version>` タグを付けて push すると、Release ワークフローが同じ zip を作って GitHub Release に添付する。
+新しいバージョンが `main` に入ると、Tag release ワークフローが `v<version>` タグを付け、Release ワークフローが同じ zip を作って GitHub Release に添付する（タグを手で push しても動く）。
 
 同梱しているライブラリのライセンス表記は、ビルド時に `THIRD_PARTY_NOTICES.txt`（拡張機能は zip の直下、Web 版はサイトの直下）として自動生成される（`scripts/vite-third-party-notices.ts`）。実際にバンドルされたパッケージだけが載る。
 
