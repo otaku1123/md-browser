@@ -10,7 +10,8 @@
       arrives by postMessage and replaces this page with document.write. Anywhere else (opened on its
       own, or framed without the sandbox, where it would share the viewer's origin) it does nothing.
       Copied to dist/ as is, so the viewer's CSP is not injected here: the document's own inline and
-      remote scripts can run. The extension lists it as a sandbox page in its manifest.
+      remote scripts can run. The extension lists it as a sandbox page in its manifest, whose sandbox
+      CSP lets inline, data: and blob: scripts run but not remote ones (no remotely hosted code).
     -->
     <script>
       (function () {

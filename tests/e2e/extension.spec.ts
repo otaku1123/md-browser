@@ -891,15 +891,30 @@ test('shows the path from the listed root as a breadcrumb on a file:// page', as
 
 // #224: the viewer shows HTML documents in its sandbox page (manifest "sandbox"), where the
 // extension pages' CSP doesn't apply: the document's inline script runs, cut off from the viewer.
+// The document's own scripts run (inline, and the folder's, inlined as data: URLs), but not the
+// ones it loads from the internet: the sandbox CSP's script-src keeps remote code out of the
+// extension (1.15.1). The remote script is served here, so only the CSP can stop it.
 test('shows an HTML document in the viewer with its scripts, isolated from the extension', async ({ context, extensionId }) => {
+  let remoteRequested = false;
+  await context.route('https://cdn.example.test/**', (route) => {
+    remoteRequested = true;
+    return route.fulfill({
+      contentType: 'text/javascript',
+      body: "document.getElementById('remote').textContent = 'ran';",
+    });
+  });
   const viewer = await context.newPage();
   await viewer.addInitScript(() => {
     const files: Record<string, string> = {
       'README.md': '# Top',
+      'app.js': "document.getElementById('local').textContent = 'ran';",
       'report.html':
-        '<!doctype html><html><head><title>Report</title></head><body><h1>Report</h1><p id="out">not run</p><script>' +
+        '<!doctype html><html><head><title>Report</title></head><body><h1>Report</h1><p id="out">not run</p>' +
+        '<p id="local">not run</p><p id="remote">not run</p><script>' +
         "var r = 'isolated'; try { chrome.storage.local; parent.document.title; r = 'reached'; } catch (e) {}" +
-        "document.getElementById('out').textContent = r;</script></body></html>",
+        "document.getElementById('out').textContent = r;</script>" +
+        '<script src="app.js"></script><script src="https://cdn.example.test/lib.js"></script>' +
+        '<p id="end">not run</p><script>document.getElementById(\'end\').textContent = \'ran\';</script></body></html>',
     };
     Object.assign(window, {
       showDirectoryPicker: async () => {
@@ -922,4 +937,9 @@ test('shows an HTML document in the viewer with its scripts, isolated from the e
   const frame = viewer.frameLocator('iframe.html-frame');
   await expect(frame.locator('h1')).toHaveText('Report');
   await expect(frame.locator('#out')).toHaveText('isolated');
+  await expect(frame.locator('#local')).toHaveText('ran');
+  // Scripts run in order: the last one ran, so the remote one before it was tried already.
+  await expect(frame.locator('#end')).toHaveText('ran');
+  await expect(frame.locator('#remote')).toHaveText('not run');
+  expect(remoteRequested).toBe(false);
 });
