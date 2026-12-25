@@ -5,7 +5,7 @@
 // drag pans, a double-click toggles fit / 100%, and + − 0 and the arrow keys do the same from the keyboard.
 // An overlay rather than a new tab: viewer images are blob: URLs that are revoked on re-render.
 import { t } from '../i18n';
-import { renderForExport } from './diagrams';
+import { svgForExport } from './diagrams';
 import { diagramFilename, savePng, saveSvg } from './diagram-export';
 
 export interface ViewState {
@@ -253,6 +253,15 @@ function openDiagram(node: HTMLElement, index: number): void {
   const svg = node.querySelector<SVGSVGElement>('.diagram-screen svg, :scope > svg');
   if (!svg) return;
   const bg = getComputedStyle(document.body).backgroundColor;
+  // Taken now, with bg: a theme change while this view is open redraws the document's diagram (and
+  // the page colour), but Save PNG must match what is shown here and what Save SVG writes.
+  let exportSvg: SVGSVGElement | undefined;
+  let exportError: unknown;
+  try {
+    exportSvg = svgForExport(node);
+  } catch (err) {
+    exportError = err;
+  }
   const bar = document.createElement('div');
   bar.className = 'diagram-actions';
   const status = document.createElement('span');
@@ -275,7 +284,10 @@ function openDiagram(node: HTMLElement, index: number): void {
   };
   bar.append(
     button(t('saveSvg'), () => saveSvg(svg, bg, diagramFilename(index, 'svg'))),
-    button(t('savePng'), async () => savePng(await renderForExport(node), bg, diagramFilename(index, 'png'))),
+    button(t('savePng'), () => {
+      if (!exportSvg) throw exportError;
+      return savePng(exportSvg, bg, diagramFilename(index, 'png'));
+    }),
     status,
   );
   // A clone, so the document's copy keeps its own size; its styles are inline, so it needs nothing else from the document.

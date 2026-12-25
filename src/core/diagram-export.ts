@@ -1,6 +1,6 @@
 // Saves a rendered Mermaid diagram as a standalone SVG or a PNG. Downloads use a blob: URL and
 // <a download>, which needs no extension permission. PNG export is given the on-screen svg
-// from diagrams.ts renderForExport, which refuses one with a <foreignObject> (HTML labels): that
+// from diagrams.ts svgForExport, which refuses one with a <foreignObject> (HTML labels): that
 // would taint the canvas and make toBlob throw. Mermaid 13's core draws SVG text labels only.
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const PNG_SCALE = 2;
