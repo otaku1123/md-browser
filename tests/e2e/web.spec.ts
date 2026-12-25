@@ -1379,6 +1379,8 @@ test('saves a flowchart with <br> and Markdown string labels as PNG', async ({ p
 });
 
 test('drops javascript: links in Mermaid labels and keeps https ones', async ({ page }) => {
+  // Dark: both the on-screen copy and the light print copy are drawn, and both are checked.
+  await page.emulateMedia({ colorScheme: 'dark' });
   await openSampleFolder(page);
   await page.evaluate(() =>
     (window as unknown as { __appendToFile: (rel: string, text: string) => Promise<void> }).__appendToFile(
@@ -1388,10 +1390,10 @@ test('drops javascript: links in Mermaid labels and keeps https ones', async ({ 
         '  B --> C["<a href=\'https://example.com/\'>good</a>"]\n```\n',
     ),
   );
-  const svg = page.locator('.diagram-mermaid').filter({ hasText: 'good' }).locator('svg');
+  const diagram = page.locator('.diagram-mermaid').filter({ hasText: 'good' });
   // Mermaid 13 draws label links as SVG <a>: the https one is kept, so links are drawn at all.
-  await expect(svg.locator('a[href="https://example.com/"]')).toHaveCount(1);
-  const scripted = await svg.evaluate((el) =>
+  await expect(diagram.locator('svg a[href="https://example.com/"]')).toHaveCount(2); // screen + print
+  const scripted = await diagram.evaluate((el) =>
     Array.from(el.querySelectorAll('*'))
       .flatMap((node) => Array.from(node.attributes))
       .filter((attr) => /javascript:/i.test(attr.value) || /^on/i.test(attr.name))
