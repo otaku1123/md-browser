@@ -278,7 +278,7 @@ function openDiagram(node: HTMLElement, index: number): void {
     button(t('savePng'), async () => savePng(await renderForExport(node), bg, diagramFilename(index, 'png'))),
     status,
   );
-  // A clone, so the document's copy keeps its own size; the id stays so Mermaid's scoped styles apply.
+  // A clone, so the document's copy keeps its own size; its styles are inline, so it needs nothing else from the document.
   const full = svg.cloneNode(true) as SVGSVGElement;
   full.removeAttribute('width');
   full.removeAttribute('height');

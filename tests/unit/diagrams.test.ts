@@ -168,3 +168,53 @@ describe('Mermaid svg names', () => {
     }
   });
 });
+
+describe('renderForExport', () => {
+  const exportFn = async () => (await import('../../src/core/diagrams')).renderForExport;
+
+  it('returns the on-screen svg without drawing again, dimmed once in the dark theme', async () => {
+    const original = mermaidRender.getMockImplementation()!;
+    mermaidRender.mockImplementation(async (id: string) => ({
+      svg: `<svg id="${id}" aria-roledescription="sequence"><rect class="rect" fill-opacity="1"></rect></svg>`,
+    }));
+    try {
+      const renderDiagrams = await load();
+      const renderForExport = await exportFn();
+      document.documentElement.dataset.theme = 'dark';
+      const root = doc(['mermaid', 'sequenceDiagram\n  A->>B: hi']);
+      await renderDiagrams(root);
+      const calls = mermaidRender.mock.calls.length;
+      const screen = root.querySelector<SVGSVGElement>('.diagram-screen svg')!;
+      const out = await renderForExport(nodes(root)[0]);
+      expect(out).toBe(screen);
+      expect(mermaidRender).toHaveBeenCalledTimes(calls);
+      expect(out.querySelector('rect.rect')!.getAttribute('fill-opacity')).toBe('0.25');
+      expect(root.querySelector('.diagram-print rect.rect')!.getAttribute('fill-opacity')).toBe('1');
+    } finally {
+      mermaidRender.mockImplementation(original);
+    }
+  });
+
+  it('uses the plain svg in the light theme, and refuses a foreignObject or an undrawn diagram', async () => {
+    const original = mermaidRender.getMockImplementation()!;
+    mermaidRender.mockImplementation(async (id: string, src: string) => {
+      if (src.includes('BROKEN')) throw new Error('parse error');
+      return {
+        svg: src.includes('HTMLLABEL') ? `<svg id="${id}"><foreignObject></foreignObject></svg>` : `<svg id="${id}"></svg>`,
+      };
+    });
+    try {
+      const renderDiagrams = await load();
+      const renderForExport = await exportFn();
+      const root = doc(['mermaid', 'graph LR\n  A --> B'], ['mermaid', 'graph LR\n  HTMLLABEL'], ['mermaid', 'BROKEN']);
+      await renderDiagrams(root);
+      const [ok, html, broken] = nodes(root);
+      expect(await renderForExport(ok)).toBe(ok.querySelector('svg'));
+      await expect(renderForExport(html)).rejects.toThrow('HTML labels');
+      await expect(renderForExport(broken)).rejects.toThrow('not rendered');
+      await expect(renderForExport(document.createElement('div'))).rejects.toThrow('not rendered');
+    } finally {
+      mermaidRender.mockImplementation(original);
+    }
+  });
+});
