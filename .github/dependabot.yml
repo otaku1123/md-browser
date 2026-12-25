@@ -16,9 +16,10 @@ updates:
       npm-minor-patch:
         update-types: [minor, patch]
     ignore:
-      # Mermaid pins katex ^0.18; a newer minor would bundle a second copy. Bump by hand once Mermaid moves.
-      - dependency-name: katex
-        update-types: ["version-update:semver-minor"]
+      # jsdom 31.3 renamed the internals Vitest 5.1 reads jsdom Blobs through, so unit tests fail on it
+      # (package.json pins 31.2.0). Remove this when Vitest is upgraded to a version that handles it.
+      - dependency-name: jsdom
+        versions: [">=31.3.0"]
 
   - package-ecosystem: github-actions
     directory: /
