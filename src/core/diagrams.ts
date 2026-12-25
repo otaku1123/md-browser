@@ -70,6 +70,16 @@ export function dimSequenceBoxes(svg: SVGSVGElement): void {
   for (const rect of svg.querySelectorAll('rect.rect')) rect.setAttribute('fill-opacity', String(DARK_BOX_OPACITY));
 }
 
+/**
+ * Mermaid 13 draws its svg as role="img", named only when the source has an accTitle. Unnamed
+ * ones get a generic name, so the diagram (and the zoom view's copy of it) isn't an unnamed image.
+ */
+export function nameMermaidSvgs(node: HTMLElement): void {
+  for (const svg of node.querySelectorAll('svg[role="img"]')) {
+    if (!svg.hasAttribute('aria-label') && !svg.hasAttribute('aria-labelledby')) svg.setAttribute('aria-label', t('mermaidDiagram'));
+  }
+}
+
 /** SVG markup for one diagram in the given theme. */
 async function draw(node: HTMLElement, source: string, theme: Theme, id: string): Promise<string> {
   if (isPlantUml(node)) return renderPlantUml(source, theme === 'dark');
@@ -116,6 +126,7 @@ export async function renderDiagrams(root: ParentNode, opts: { retryFailed?: boo
         } else {
           node.innerHTML = svg;
         }
+        if (!isPlantUml(node)) nameMermaidSvgs(node);
         // Failures throw before this, so they aren't cached and are retried next time.
         cacheMarkup(key, node.innerHTML);
       }

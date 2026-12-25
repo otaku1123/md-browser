@@ -1005,8 +1005,8 @@ test('keeps a diagram size across a theme change and in print', async ({ page })
   expect(Math.abs((await widthOf(chart.locator('.diagram-print svg'))) - natural * 0.75)).toBeLessThanOrEqual(2);
 });
 
-const LIGHT_NODE = 'rgb(236, 236, 255)'; // mermaid "default" theme
-const DARK_NODE = 'rgb(31, 32, 32)'; // mermaid "dark" theme
+const LIGHT_NODE = 'rgb(240, 241, 254)'; // mermaid "default" theme
+const DARK_NODE = 'rgb(35, 37, 74)'; // mermaid "dark" theme
 const nodeFill = (page: Page) =>
   page.locator('.diagram-mermaid svg').first().evaluate((svg) => getComputedStyle(svg.querySelector('rect')!).fill);
 const bodyBg = (page: Page) => page.evaluate(() => getComputedStyle(document.body).backgroundColor);
@@ -1358,16 +1358,18 @@ test('saves the second (sequence) diagram as PNG', async ({ page }) => {
   await expect(zoom.locator('.diagram-save-error')).toBeEmpty();
 });
 
-test('keeps HTML labels on screen and opens a diagram with Space', async ({ page }) => {
+test('names each Mermaid diagram and opens one with Space', async ({ page }) => {
   await openSampleFolder(page);
   const diagram = page.locator('.diagram-mermaid').first();
-  await expect(diagram.locator('svg foreignObject').first()).toBeAttached();
+  // Mermaid 13 draws an unnamed role="img" svg unless the source has an accTitle.
+  await expect(diagram.locator('svg')).toHaveAttribute('aria-label', 'Mermaid diagram');
   await diagram.focus();
   await page.keyboard.press('Space');
   const zoom = page.getByRole('dialog', { name: /Diagram at full size/ });
   await expect(zoom).toBeVisible();
+  await expect(zoom.locator('svg')).toHaveAttribute('aria-label', 'Mermaid diagram');
   await page.keyboard.press('Escape');
-  await expect(diagram.locator('svg foreignObject').first()).toBeAttached();
+  await expect(zoom).toHaveCount(0);
   await expect(page.locator('body > [id^="dmermaid-export"], body > #mermaid-export-1')).toHaveCount(0);
 });
 
