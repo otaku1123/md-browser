@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { clampScale, FIT, ZOOM_MAX, ZOOM_MIN, zoomAround } from '../../src/core/image-zoom';
 
 describe('zoomAround', () => {
@@ -30,11 +30,15 @@ describe('zoomAround', () => {
   });
 });
 
-describe('diagram zoom view, theme change while open', () => {
-  it('saves PNG from the svg and background shown when it opened, like Save SVG', async () => {
+describe('diagram zoom view', () => {
+  const savePng = vi.fn(async () => {});
+  const saveSvg = vi.fn();
+  const buttons = () => Array.from(document.querySelectorAll<HTMLButtonElement>('.diagram-actions button'));
+
+  async function setup(svgMarkup: string) {
     vi.resetModules();
-    const savePng = vi.fn(async () => {});
-    const saveSvg = vi.fn();
+    savePng.mockClear();
+    saveSvg.mockClear();
     vi.doMock('../../src/core/diagram-export', () => ({ savePng, saveSvg, diagramFilename: () => 'diagram-1' }));
     const { enableImageZoom } = await import('../../src/core/image-zoom');
     document.body.innerHTML = '';
@@ -42,12 +46,22 @@ describe('diagram zoom view, theme change while open', () => {
     const content = document.createElement('div');
     const node = document.createElement('div');
     node.className = 'diagram diagram-mermaid';
-    node.innerHTML = '<svg id="light"></svg>';
+    node.innerHTML = svgMarkup;
     content.append(node);
     document.body.append(content);
     enableImageZoom(content);
     node.click();
-    const buttons = () => Array.from(document.querySelectorAll<HTMLButtonElement>('.diagram-actions button'));
+    return node;
+  }
+
+  afterEach(() => {
+    vi.doUnmock('../../src/core/diagram-export');
+    document.body.innerHTML = '';
+    document.body.removeAttribute('style');
+  });
+
+  it('saves PNG from the svg and background shown when it opened, like Save SVG, after a theme change', async () => {
+    const node = await setup('<svg id="light"></svg>');
     expect(buttons()).toHaveLength(2);
 
     // The theme turns dark: the page colour changes and the document's diagram is drawn again.
@@ -63,6 +77,12 @@ describe('diagram zoom view, theme change while open', () => {
     await vi.waitFor(() => expect(saveSvg).toHaveBeenCalled());
     const [svgSaved, bgSaved] = saveSvg.mock.calls[0] as unknown as [SVGSVGElement, string];
     expect([svgSaved.id, bgSaved]).toEqual(['light', 'rgb(255, 255, 255)']);
-    vi.doUnmock('../../src/core/diagram-export');
+  });
+
+  it('shows why Save PNG is refused (HTML labels) when it is clicked, without saving', async () => {
+    await setup('<svg><foreignObject></foreignObject></svg>');
+    buttons()[1].click();
+    await vi.waitFor(() => expect(document.querySelector('.diagram-save-error')!.textContent).toContain('HTML labels'));
+    expect(savePng).not.toHaveBeenCalled();
   });
 });
