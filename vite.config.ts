@@ -4,7 +4,7 @@ import { thirdPartyNotices } from './scripts/vite-third-party-notices';
 
 // Content-Security-Policy for the web viewer, as a <meta> tag (GitHub Pages can't send headers).
 // Defence in depth behind DOMPurify: Markdown may contain raw HTML, but no script can run.
-// style-src needs 'unsafe-inline' for Mermaid's <style> and KaTeX's style attributes.
+// style-src needs 'unsafe-inline' for the style attributes Mermaid 13 (SVG styling) and KaTeX draw with.
 // img-src: blob: for folder images, data: for the favicon, https: for remote images such as badges.
 // connect-src: blob: so the HTML export can read the folder images back and embed them; https:
 // for the PlantUML standard library bundles the user opted into (plantuml-stdlib.ts) and for

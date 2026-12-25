@@ -1,7 +1,7 @@
 // Saves a rendered Mermaid diagram as a standalone SVG or a PNG. Downloads use a blob: URL and
-// <a download>, which needs no extension permission. PNG export is given a fresh svg from
-// diagrams.ts renderForExport, which refuses one with a <foreignObject> (HTML labels): that would
-// taint the canvas and make toBlob throw. Mermaid 13's core draws SVG text labels only.
+// <a download>, which needs no extension permission. PNG export is given the on-screen svg
+// from diagrams.ts renderForExport, which refuses one with a <foreignObject> (HTML labels): that
+// would taint the canvas and make toBlob throw. Mermaid 13's core draws SVG text labels only.
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const PNG_SCALE = 2;
 
@@ -9,7 +9,7 @@ export function diagramFilename(index: number, ext: 'svg' | 'png'): string {
   return `diagram-${index}.${ext}`;
 }
 
-/** Standalone SVG text: xmlns, explicit size and a background. Mermaid's <style> is already inside the svg. */
+/** Standalone SVG text: xmlns, explicit size and a background. Mermaid 13 styles the svg with style attributes and CSS custom properties, so the copy needs no stylesheet. */
 export function serializeSvg(svg: SVGSVGElement, background: string): string {
   const copy = svg.cloneNode(true) as SVGSVGElement;
   copy.setAttribute('xmlns', SVG_NS);

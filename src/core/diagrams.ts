@@ -97,8 +97,9 @@ export async function renderDiagrams(root: ParentNode, opts: { retryFailed?: boo
   const nodes = Array.from(root.querySelectorAll<HTMLElement>('.diagram-mermaid, .diagram-plantuml')).filter(
     (node) => drawn.get(node)?.theme !== currentTheme() || (opts.retryFailed === true && node.classList.contains('diagram-error')),
   );
-  // Mermaid SVGs carry their id in their own <style> (`#mermaid-12 …`) and marker refs, so two
-  // copies of one cached entry in a document would clash: a repeat of a key in this call draws fresh.
+  // Mermaid 13 SVGs have no <style> or <marker> to scope by id, but the svg's id (and `-title` /
+  // `-desc` for an accTitle / accDescr, which aria-labelledby points at) is still in the markup, so
+  // two copies of one cached entry in a document would repeat an id: a repeat of a key in this call draws fresh.
   const used = new Set<string>();
   for (const node of nodes) {
     const source = drawn.get(node)?.source ?? node.querySelector('.diagram-source')?.textContent ?? '';
@@ -153,29 +154,15 @@ export async function renderDiagrams(root: ParentNode, opts: { retryFailed?: boo
 }
 
 /**
- * Re-renders a drawn diagram in the current theme, for rasterizing to PNG. Mermaid 13's core draws
- * labels as SVG text only (its htmlLabels key is gone), so this is the drawing shown on screen.
+ * The drawn diagram's svg, for rasterizing to PNG: the on-screen one as it is. Mermaid 13's core
+ * draws labels as SVG text only (its htmlLabels key is gone), so a re-render would be identical,
+ * and the dark theme's dimSequenceBoxes was already applied to it when it was drawn.
+ * The result is the live element: callers must copy it (serializeSvg does) before changing it.
  * Throws on a <foreignObject> (only an HTML-labels plugin would draw one): it would taint the canvas.
  */
 export async function renderForExport(node: HTMLElement): Promise<SVGSVGElement> {
-  const source = drawn.get(node)?.source;
-  if (source === undefined) throw new Error('diagram not rendered');
-  // PlantUML draws plain SVG text, so the on-screen copy rasterizes as it is.
-  if (isPlantUml(node)) {
-    const svg = node.querySelector<SVGSVGElement>('.diagram-screen svg, :scope > svg');
-    if (!svg) throw new Error('diagram not rendered');
-    return svg;
-  }
-  const mermaid = await loadMermaid();
-  const id = `mermaid-export-${++renderSeq}`;
-  try {
-    const { svg } = await mermaid.render(id, withTheme(source, currentTheme()));
-    const out = new DOMParser().parseFromString(svg, 'text/html').querySelector('svg');
-    if (!out) throw new Error('no svg');
-    if (out.querySelector('foreignObject')) throw new Error('this diagram type uses HTML labels');
-    if (currentTheme() === 'dark') dimSequenceBoxes(out);
-    return out;
-  } finally {
-    for (const stray of [id, `d${id}`]) document.getElementById(stray)?.remove();
-  }
+  const svg = node.querySelector<SVGSVGElement>('.diagram-screen svg, :scope > svg');
+  if (!svg || node.classList.contains('diagram-error')) throw new Error('diagram not rendered');
+  if (!isPlantUml(node) && svg.querySelector('foreignObject')) throw new Error('this diagram type uses HTML labels');
+  return svg;
 }
