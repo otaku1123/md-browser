@@ -1005,8 +1005,8 @@ test('keeps a diagram size across a theme change and in print', async ({ page })
   expect(Math.abs((await widthOf(chart.locator('.diagram-print svg'))) - natural * 0.75)).toBeLessThanOrEqual(2);
 });
 
-const LIGHT_NODE = 'rgb(236, 236, 255)'; // mermaid "default" theme
-const DARK_NODE = 'rgb(31, 32, 32)'; // mermaid "dark" theme
+const LIGHT_NODE = 'rgb(240, 241, 254)'; // mermaid "default" theme
+const DARK_NODE = 'rgb(35, 37, 74)'; // mermaid "dark" theme
 const nodeFill = (page: Page) =>
   page.locator('.diagram-mermaid svg').first().evaluate((svg) => getComputedStyle(svg.querySelector('rect')!).fill);
 const bodyBg = (page: Page) => page.evaluate(() => getComputedStyle(document.body).backgroundColor);
@@ -1358,16 +1358,62 @@ test('saves the second (sequence) diagram as PNG', async ({ page }) => {
   await expect(zoom.locator('.diagram-save-error')).toBeEmpty();
 });
 
-test('keeps HTML labels on screen and opens a diagram with Space', async ({ page }) => {
+test('saves a flowchart with <br> and Markdown string labels as PNG', async ({ page }) => {
+  await openSampleFolder(page);
+  await page.evaluate(() =>
+    (window as unknown as { __appendToFile: (rel: string, text: string) => Promise<void> }).__appendToFile(
+      'README.md',
+      '\n```mermaid\nflowchart LR\n  A[first line<br>second line] --> B["`**bold** and _italic_`"]\n```\n',
+    ),
+  );
+  const diagram = page.locator('.diagram-mermaid').filter({ hasText: 'second line' });
+  await expect(diagram.locator('svg')).toContainText('bold');
+  await diagram.click();
+  const zoom = page.getByRole('dialog', { name: /Diagram at full size/ });
+  const [png] = await Promise.all([page.waitForEvent('download'), zoom.getByRole('button', { name: 'Save PNG' }).click()]);
+  const bytes = await readFile((await png.path())!);
+  expect(bytes.subarray(1, 4).toString()).toBe('PNG');
+  expect(bytes.readUInt32BE(16)).toBeGreaterThan(0); // IHDR width
+  expect(bytes.readUInt32BE(20)).toBeGreaterThan(0); // IHDR height
+  await expect(zoom.locator('.diagram-save-error')).toBeEmpty();
+});
+
+test('drops javascript: links in Mermaid labels and keeps https ones', async ({ page }) => {
+  // Dark: both the on-screen copy and the light print copy are drawn, and both are checked.
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await openSampleFolder(page);
+  await page.evaluate(() =>
+    (window as unknown as { __appendToFile: (rel: string, text: string) => Promise<void> }).__appendToFile(
+      'README.md',
+      '\n```mermaid\nflowchart LR\n' +
+        '  A["<a href=\'javascript:alert(1)\'>bad</a>"] --> B["[md](javascript:alert(2))"]\n' +
+        '  B --> C["<a href=\'https://example.com/\'>good</a>"]\n```\n',
+    ),
+  );
+  const diagram = page.locator('.diagram-mermaid').filter({ hasText: 'good' });
+  // Mermaid 13 draws label links as SVG <a>: the https one is kept, so links are drawn at all.
+  await expect(diagram.locator('svg a[href="https://example.com/"]')).toHaveCount(2); // screen + print
+  const scripted = await diagram.evaluate((el) =>
+    Array.from(el.querySelectorAll('*'))
+      .flatMap((node) => Array.from(node.attributes))
+      .filter((attr) => /javascript:/i.test(attr.value) || /^on/i.test(attr.name))
+      .map((attr) => `${attr.name}=${attr.value}`),
+  );
+  expect(scripted).toEqual([]);
+});
+
+test('names each Mermaid diagram and opens one with Space', async ({ page }) => {
   await openSampleFolder(page);
   const diagram = page.locator('.diagram-mermaid').first();
-  await expect(diagram.locator('svg foreignObject').first()).toBeAttached();
+  // Mermaid 13 draws an unnamed role="img" svg unless the source has an accTitle.
+  await expect(diagram.locator('svg')).toHaveAttribute('aria-label', 'Mermaid diagram');
   await diagram.focus();
   await page.keyboard.press('Space');
   const zoom = page.getByRole('dialog', { name: /Diagram at full size/ });
   await expect(zoom).toBeVisible();
+  await expect(zoom.locator('svg')).toHaveAttribute('aria-label', 'Mermaid diagram');
   await page.keyboard.press('Escape');
-  await expect(diagram.locator('svg foreignObject').first()).toBeAttached();
+  await expect(zoom).toHaveCount(0);
   await expect(page.locator('body > [id^="dmermaid-export"], body > #mermaid-export-1')).toHaveCount(0);
 });
 

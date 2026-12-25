@@ -128,3 +128,43 @@ describe('renderDiagrams markup cache', () => {
     }
   });
 });
+
+describe('Mermaid svg names', () => {
+  it('names unnamed role="img" svgs, keeps an accTitle name, and keeps names in cached copies', async () => {
+    const original = mermaidRender.getMockImplementation()!;
+    mermaidRender.mockImplementation(async (id: string, src: string) => ({
+      svg: src.includes('accTitle')
+        ? `<svg id="${id}" role="img" aria-labelledby="${id}-title"><title id="${id}-title">Flow</title></svg>`
+        : `<svg id="${id}" role="img"></svg>`,
+    }));
+    plantUmlRender.mockImplementationOnce(async () => '<svg role="img"></svg>');
+    try {
+      const renderDiagrams = await load();
+      document.documentElement.dataset.theme = 'dark';
+      const sources: [kind: 'mermaid' | 'plantuml', source: string][] = [
+        ['mermaid', 'graph LR\n  A --> B'],
+        ['mermaid', 'graph LR\n  accTitle: Flow\n  A --> B'],
+        ['plantuml', '@startuml\nA -> B\n@enduml'],
+      ];
+      const first = doc(...sources);
+      await renderDiagrams(first);
+      const second = doc(...sources); // served from the markup cache
+      await renderDiagrams(second);
+      expect(mermaidRender).toHaveBeenCalledTimes(4); // 2 diagrams x (dark screen + light print)
+      for (const root of [first, second]) {
+        const [plain, titled, plantuml] = nodes(root);
+        // Both the on-screen (dark) copy and the print (light) copy.
+        const plainSvgs = plain.querySelectorAll('svg');
+        expect(plainSvgs).toHaveLength(2);
+        for (const svg of plainSvgs) expect(svg.getAttribute('aria-label')).toBe('Mermaid diagram');
+        for (const svg of titled.querySelectorAll('svg')) {
+          expect(svg.hasAttribute('aria-label')).toBe(false);
+          expect(svg.getAttribute('aria-labelledby')).toMatch(/-title$/);
+        }
+        expect(plantuml.querySelector('svg')!.hasAttribute('aria-label')).toBe(false);
+      }
+    } finally {
+      mermaidRender.mockImplementation(original);
+    }
+  });
+});

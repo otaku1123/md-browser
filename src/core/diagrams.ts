@@ -11,14 +11,12 @@ const THEME_DIRECTIVE: Record<Theme, string> = {
   light: '%%{init: {"theme": "default"}}%%\n',
   dark: '%%{init: {"theme": "dark"}}%%\n',
 };
-// HTML labels (<foreignObject>) taint a canvas, so PNG export draws a copy with SVG text labels.
-const NO_HTML_LABELS = '%%{init: {"htmlLabels": false, "flowchart": {"htmlLabels": false}}}%%\n';
 const FRONT_MATTER = /^\s*---\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/;
 
 /** Adds the theme directive; Mermaid wants front matter (`---` … `---`) first, so it goes after that. */
-export function withTheme(source: string, theme: Theme, extra = ''): string {
+export function withTheme(source: string, theme: Theme): string {
   const fm = FRONT_MATTER.exec(source)?.[0] ?? '';
-  return fm + THEME_DIRECTIVE[theme] + extra + source.slice(fm.length);
+  return fm + THEME_DIRECTIVE[theme] + source.slice(fm.length);
 }
 
 /** Source and theme of every diagram drawn so far, so a theme change can redraw it. */
@@ -70,6 +68,16 @@ export function dimSequenceBoxes(svg: SVGSVGElement): void {
   for (const rect of svg.querySelectorAll('rect.rect')) rect.setAttribute('fill-opacity', String(DARK_BOX_OPACITY));
 }
 
+/**
+ * Mermaid 13 draws its svg as role="img", named only when the source has an accTitle. Unnamed
+ * ones get a generic name, so the diagram (and the zoom view's copy of it) isn't an unnamed image.
+ */
+export function nameMermaidSvgs(node: HTMLElement): void {
+  for (const svg of node.querySelectorAll('svg[role="img"]')) {
+    if (!svg.hasAttribute('aria-label') && !svg.hasAttribute('aria-labelledby')) svg.setAttribute('aria-label', t('mermaidDiagram'));
+  }
+}
+
 /** SVG markup for one diagram in the given theme. */
 async function draw(node: HTMLElement, source: string, theme: Theme, id: string): Promise<string> {
   if (isPlantUml(node)) return renderPlantUml(source, theme === 'dark');
@@ -116,6 +124,7 @@ export async function renderDiagrams(root: ParentNode, opts: { retryFailed?: boo
         } else {
           node.innerHTML = svg;
         }
+        if (!isPlantUml(node)) nameMermaidSvgs(node);
         // Failures throw before this, so they aren't cached and are retried next time.
         cacheMarkup(key, node.innerHTML);
       }
@@ -144,8 +153,9 @@ export async function renderDiagrams(root: ParentNode, opts: { retryFailed?: boo
 }
 
 /**
- * Re-renders a drawn diagram in the current theme without HTML labels, for rasterizing to PNG.
- * The on-screen copy keeps its HTML labels. Throws if a <foreignObject> is left anyway.
+ * Re-renders a drawn diagram in the current theme, for rasterizing to PNG. Mermaid 13's core draws
+ * labels as SVG text only (its htmlLabels key is gone), so this is the drawing shown on screen.
+ * Throws on a <foreignObject> (only an HTML-labels plugin would draw one): it would taint the canvas.
  */
 export async function renderForExport(node: HTMLElement): Promise<SVGSVGElement> {
   const source = drawn.get(node)?.source;
@@ -159,7 +169,7 @@ export async function renderForExport(node: HTMLElement): Promise<SVGSVGElement>
   const mermaid = await loadMermaid();
   const id = `mermaid-export-${++renderSeq}`;
   try {
-    const { svg } = await mermaid.render(id, withTheme(source, currentTheme(), NO_HTML_LABELS));
+    const { svg } = await mermaid.render(id, withTheme(source, currentTheme()));
     const out = new DOMParser().parseFromString(svg, 'text/html').querySelector('svg');
     if (!out) throw new Error('no svg');
     if (out.querySelector('foreignObject')) throw new Error('this diagram type uses HTML labels');
