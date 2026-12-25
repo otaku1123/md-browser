@@ -157,10 +157,10 @@ export async function renderDiagrams(root: ParentNode, opts: { retryFailed?: boo
  * The drawn diagram's svg, for rasterizing to PNG: the on-screen one as it is. Mermaid 13's core
  * draws labels as SVG text only (its htmlLabels key is gone), so a re-render would be identical,
  * and the dark theme's dimSequenceBoxes was already applied to it when it was drawn.
- * The result is the live element: callers must copy it (serializeSvg does) before changing it.
+ * The result is the live element (a later redraw replaces it in the document, leaving this one intact): callers must copy it (serializeSvg does) before changing it.
  * Throws on a <foreignObject> (only an HTML-labels plugin would draw one): it would taint the canvas.
  */
-export async function renderForExport(node: HTMLElement): Promise<SVGSVGElement> {
+export function svgForExport(node: HTMLElement): SVGSVGElement {
   const svg = node.querySelector<SVGSVGElement>('.diagram-screen svg, :scope > svg');
   if (!svg || node.classList.contains('diagram-error')) throw new Error('diagram not rendered');
   if (!isPlantUml(node) && svg.querySelector('foreignObject')) throw new Error('this diagram type uses HTML labels');

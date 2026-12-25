@@ -1349,6 +1349,39 @@ test('opens a Mermaid diagram large and saves it as SVG and PNG', async ({ page 
   await expect(zoom.locator('.diagram-save-error')).toBeEmpty();
 });
 
+test('saves the PNG as shown when the zoom view opened, even if the theme changes meanwhile', async ({ page }) => {
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await openSampleFolder(page);
+  const diagram = page.locator('.diagram-mermaid').first();
+  await expect(diagram.locator('.diagram-print')).toHaveCount(1); // dark: the print copy is drawn too
+  await diagram.click();
+  const zoom = page.getByRole('dialog', { name: /Diagram at full size/ });
+  await expect(zoom).toBeVisible();
+  await page.emulateMedia({ colorScheme: 'light' });
+  await expect(diagram.locator('.diagram-print')).toHaveCount(0); // the document's diagram was drawn again, light
+  const [png] = await Promise.all([page.waitForEvent('download'), zoom.getByRole('button', { name: 'Save PNG' }).click()]);
+  const b64 = (await readFile((await png.path())!)).toString('base64');
+  // Decode the PNG: the background (top-left pixel) and the drawing (does it still hold the dark theme's node colour?).
+  const { corner, darkNodePixels } = await page.evaluate(async (data) => {
+    const img = new Image();
+    img.src = `data:image/png;base64,${data}`;
+    await img.decode();
+    const c = document.createElement('canvas');
+    c.width = img.width;
+    c.height = img.height;
+    const ctx = c.getContext('2d')!;
+    ctx.drawImage(img, 0, 0);
+    const px = ctx.getImageData(0, 0, c.width, c.height).data;
+    let n = 0;
+    for (let i = 0; i < px.length; i += 4) {
+      if (Math.abs(px[i] - 35) < 6 && Math.abs(px[i + 1] - 37) < 6 && Math.abs(px[i + 2] - 74) < 6) n++;
+    }
+    return { corner: Array.from(px.slice(0, 3)), darkNodePixels: n };
+  }, b64);
+  expect(Math.max(...corner)).toBeLessThan(80); // the page colour when the view opened, not the light one now
+  expect(darkNodePixels).toBeGreaterThan(100); // the dark drawing, not the redrawn light one
+});
+
 test('saves the second (sequence) diagram as PNG', async ({ page }) => {
   await openSampleFolder(page);
   await page.locator('.diagram-mermaid').nth(1).click();
