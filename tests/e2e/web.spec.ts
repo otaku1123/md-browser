@@ -1358,6 +1358,48 @@ test('saves the second (sequence) diagram as PNG', async ({ page }) => {
   await expect(zoom.locator('.diagram-save-error')).toBeEmpty();
 });
 
+test('saves a flowchart with <br> and Markdown string labels as PNG', async ({ page }) => {
+  await openSampleFolder(page);
+  await page.evaluate(() =>
+    (window as unknown as { __appendToFile: (rel: string, text: string) => Promise<void> }).__appendToFile(
+      'README.md',
+      '\n```mermaid\nflowchart LR\n  A[first line<br>second line] --> B["`**bold** and _italic_`"]\n```\n',
+    ),
+  );
+  const diagram = page.locator('.diagram-mermaid').filter({ hasText: 'second line' });
+  await expect(diagram.locator('svg')).toContainText('bold');
+  await diagram.click();
+  const zoom = page.getByRole('dialog', { name: /Diagram at full size/ });
+  const [png] = await Promise.all([page.waitForEvent('download'), zoom.getByRole('button', { name: 'Save PNG' }).click()]);
+  const bytes = await readFile((await png.path())!);
+  expect(bytes.subarray(1, 4).toString()).toBe('PNG');
+  expect(bytes.readUInt32BE(16)).toBeGreaterThan(0); // IHDR width
+  expect(bytes.readUInt32BE(20)).toBeGreaterThan(0); // IHDR height
+  await expect(zoom.locator('.diagram-save-error')).toBeEmpty();
+});
+
+test('drops javascript: links in Mermaid labels and keeps https ones', async ({ page }) => {
+  await openSampleFolder(page);
+  await page.evaluate(() =>
+    (window as unknown as { __appendToFile: (rel: string, text: string) => Promise<void> }).__appendToFile(
+      'README.md',
+      '\n```mermaid\nflowchart LR\n' +
+        '  A["<a href=\'javascript:alert(1)\'>bad</a>"] --> B["[md](javascript:alert(2))"]\n' +
+        '  B --> C["<a href=\'https://example.com/\'>good</a>"]\n```\n',
+    ),
+  );
+  const svg = page.locator('.diagram-mermaid').filter({ hasText: 'good' }).locator('svg');
+  // Mermaid 13 draws label links as SVG <a>: the https one is kept, so links are drawn at all.
+  await expect(svg.locator('a[href="https://example.com/"]')).toHaveCount(1);
+  const scripted = await svg.evaluate((el) =>
+    Array.from(el.querySelectorAll('*'))
+      .flatMap((node) => Array.from(node.attributes))
+      .filter((attr) => /javascript:/i.test(attr.value) || /^on/i.test(attr.name))
+      .map((attr) => `${attr.name}=${attr.value}`),
+  );
+  expect(scripted).toEqual([]);
+});
+
 test('names each Mermaid diagram and opens one with Space', async ({ page }) => {
   await openSampleFolder(page);
   const diagram = page.locator('.diagram-mermaid').first();
