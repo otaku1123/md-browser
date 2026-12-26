@@ -25,6 +25,8 @@ const drawn = new WeakMap<HTMLElement, { source: string; theme: Theme }>();
 /** Page colour at the moment each diagram's current svg was put in place (undefined if the theme moved on meanwhile). */
 const shownBackground = new WeakMap<HTMLElement, string>();
 
+const pageColour = new Map<Theme, string>();
+
 /**
  * The page colour the diagram's svg was drawn for. The page changes colour at once on a theme
  * change but the svg only when its redraw finishes, so the zoom view asks here, not the page.
@@ -142,7 +144,9 @@ export async function renderDiagrams(root: ParentNode, opts: { retryFailed?: boo
       }
       node.classList.remove('diagram-error');
       // The theme can change again while a draw is awaited; then this markup is already stale and a redraw follows.
-      if (currentTheme() === theme) shownBackground.set(node, getComputedStyle(document.body).backgroundColor);
+      if (currentTheme() === theme) pageColour.set(theme, getComputedStyle(document.body).backgroundColor);
+      const colour = pageColour.get(theme); // the colour last seen in that theme, if it is not shown now
+      if (colour !== undefined) shownBackground.set(node, colour);
       else shownBackground.delete(node);
       // Click or Enter opens it large (image-zoom.ts).
       node.tabIndex = 0;
