@@ -35,14 +35,18 @@ describe('diagram zoom view', () => {
   const saveSvg = vi.fn();
   const buttons = () => Array.from(document.querySelectorAll<HTMLButtonElement>('.diagram-actions button'));
 
-  async function setup(svgMarkup: string) {
+  async function setup(svgMarkup: string, drawnBg?: string, pageBg = 'rgb(255, 255, 255)') {
     vi.resetModules();
+    vi.doMock('../../src/core/diagrams', async (orig) => ({
+      ...(await orig<typeof import('../../src/core/diagrams')>()),
+      diagramBackground: () => drawnBg,
+    }));
     savePng.mockClear();
     saveSvg.mockClear();
     vi.doMock('../../src/core/diagram-export', () => ({ savePng, saveSvg, diagramFilename: () => 'diagram-1' }));
     const { enableImageZoom } = await import('../../src/core/image-zoom');
     document.body.innerHTML = '';
-    document.body.style.backgroundColor = 'rgb(255, 255, 255)'; // light when opened
+    document.body.style.backgroundColor = pageBg; // light when opened unless a test says otherwise
     const content = document.createElement('div');
     const node = document.createElement('div');
     node.className = 'diagram diagram-mermaid';
@@ -56,6 +60,7 @@ describe('diagram zoom view', () => {
 
   afterEach(() => {
     vi.doUnmock('../../src/core/diagram-export');
+    vi.doUnmock('../../src/core/diagrams');
     document.body.innerHTML = '';
     document.body.removeAttribute('style');
   });
@@ -77,6 +82,31 @@ describe('diagram zoom view', () => {
     await vi.waitFor(() => expect(saveSvg).toHaveBeenCalled());
     const [svgSaved, bgSaved] = saveSvg.mock.calls[0] as unknown as [SVGSVGElement, string];
     expect([svgSaved.id, bgSaved]).toEqual(['light', 'rgb(255, 255, 255)']);
+  });
+
+  it('keeps the screen background, the svg and both saves on the theme the view opened in', async () => {
+    const node = await setup('<svg id="light"></svg>');
+    const shown = () => document.querySelector<SVGSVGElement>('.image-zoom svg.diagram-zoom-svg')!;
+    expect(shown().style.background).toBe('rgb(255, 255, 255)');
+
+    document.body.style.backgroundColor = 'rgb(17, 17, 17)';
+    node.innerHTML = '<svg id="dark"></svg>';
+
+    expect(shown().id).toBe('light');
+    expect(shown().style.background).toBe('rgb(255, 255, 255)');
+    buttons()[1].click();
+    await vi.waitFor(() => expect(savePng).toHaveBeenCalled());
+    buttons()[0].click();
+    await vi.waitFor(() => expect(saveSvg).toHaveBeenCalled());
+    expect((savePng.mock.calls[0] as unknown[])[1]).toBe(shown().style.background);
+    expect((saveSvg.mock.calls[0] as unknown[])[1]).toBe(shown().style.background);
+  });
+
+  it('opened right after a theme change, before the redraw: the old svg gets its own background, not the new page colour', async () => {
+    // The page is already dark; the svg on it was drawn for light and its redraw hasn't landed.
+    await setup('<svg id="light"></svg>', 'rgb(255, 255, 255)', 'rgb(17, 17, 17)');
+    const shown = document.querySelector<SVGSVGElement>('.image-zoom svg.diagram-zoom-svg')!;
+    expect(shown.style.background).toBe('rgb(255, 255, 255)');
   });
 
   it('shows why Save PNG is refused (HTML labels) when it is clicked, without saving', async () => {
