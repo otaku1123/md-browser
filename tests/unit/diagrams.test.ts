@@ -218,3 +218,30 @@ describe('svgForExport', () => {
     }
   });
 });
+
+describe('diagramBackground', () => {
+  const page = (colour: string) => (document.body.style.backgroundColor = colour);
+  afterEach(() => document.body.removeAttribute('style'));
+
+  it('is the page colour of the theme the shown svg was drawn in, even when the page has moved on', async () => {
+    const { renderDiagrams, diagramBackground } = await import('../../src/core/diagrams');
+    const root = doc(['mermaid', 'graph LR\n  A --> B']);
+    const [node] = nodes(root);
+    page('rgb(255, 255, 255)');
+    await renderDiagrams(root);
+    expect(diagramBackground(node)).toBe('rgb(255, 255, 255)');
+
+    // Dark: the page turns at once, the svg only when the redraw lands.
+    document.documentElement.dataset.theme = 'dark';
+    page('rgb(13, 17, 23)');
+    const redraw = renderDiagrams(root);
+    expect(diagramBackground(node)).toBe('rgb(255, 255, 255)');
+    await redraw;
+    expect(diagramBackground(node)).toBe('rgb(13, 17, 23)');
+
+    // Back to light while the dark one is current: a redraw is under way, the dark svg shown keeps dark.
+    document.documentElement.dataset.theme = 'light';
+    page('rgb(255, 255, 255)');
+    expect(diagramBackground(node)).toBe('rgb(13, 17, 23)');
+  });
+});

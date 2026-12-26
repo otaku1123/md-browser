@@ -5,7 +5,7 @@
 // drag pans, a double-click toggles fit / 100%, and + − 0 and the arrow keys do the same from the keyboard.
 // An overlay rather than a new tab: viewer images are blob: URLs that are revoked on re-render.
 import { t } from '../i18n';
-import { svgForExport } from './diagrams';
+import { diagramBackground, svgForExport } from './diagrams';
 import { diagramFilename, savePng, saveSvg } from './diagram-export';
 
 export interface ViewState {
@@ -252,7 +252,8 @@ function open(img: HTMLImageElement): void {
 function openDiagram(node: HTMLElement, index: number): void {
   const svg = node.querySelector<SVGSVGElement>('.diagram-screen svg, :scope > svg');
   if (!svg) return;
-  const bg = getComputedStyle(document.body).backgroundColor;
+  // The colour the svg was drawn for; the page's own can already be the next theme's while the redraw is pending.
+  const bg = diagramBackground(node) ?? getComputedStyle(document.body).backgroundColor;
   // Taken now, with bg: a theme change while this view is open redraws the document's diagram (and
   // the page colour), but Save PNG must match what is shown here and what Save SVG writes.
   let exportSvg: SVGSVGElement | undefined;
@@ -295,6 +296,9 @@ function openDiagram(node: HTMLElement, index: number): void {
   full.removeAttribute('width');
   full.removeAttribute('height');
   full.classList.add('diagram-zoom-svg');
+  // Fixed, not the stylesheet's var(--bg): a theme change while this view is open must not recolour
+  // only the background; what is shown stays what Save SVG / PNG write.
+  full.style.background = bg;
   // The svg box fills the window; the drawing is scaled to fit inside it (xMidYMid meet), so one
   // viewBox unit is that many screen pixels at scale 1.
   const base = () => {
