@@ -156,6 +156,7 @@ export async function renderDiagrams(root: ParentNode, opts: { retryFailed?: boo
         document.getElementById(`d${stray}`)?.remove();
       }
       node.classList.add('diagram-error');
+      shownBackground.delete(node); // no svg any more, so no colour it was drawn for
       for (const attr of ['tabindex', 'role', 'aria-label']) node.removeAttribute(attr);
       const msg = document.createElement('div');
       msg.className = 'diagram-error-message';
