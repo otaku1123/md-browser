@@ -197,6 +197,9 @@ async function showDoc(doc: DocEntry, opts: { keepScroll: boolean; line?: number
   // Where the document left was scrolled to, for its history entry: inside its frame for HTML.
   const leftScrollY = htmlFrame ? htmlScrollY : scrollY;
   contentEl.replaceChildren(staging.content);
+  // The theme may have changed while these were drawn off screen, where onThemeChange could not reach them: draw again
+  // whatever is not in the shown theme (a no-op otherwise).
+  void renderDiagrams(contentEl).then(() => applyMediaSizes(contentEl));
   contentEl.classList.toggle('html-doc', isHtml);
   htmlFrame?.dispose();
   htmlFrame = frame;
