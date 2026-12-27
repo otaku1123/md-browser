@@ -263,3 +263,73 @@ describe('diagramBackground', () => {
     expect(diagramBackground(node)).toBe('rgb(255, 255, 255)');
   });
 });
+
+describe('forgets the shown background when a redraw fails (#243 review nit)', () => {
+  afterEach(() => document.body.removeAttribute('style'));
+
+  it('has no background once the diagram shows an error instead of an svg', async () => {
+    const { renderDiagrams, diagramBackground } = await import('../../src/core/diagrams');
+    const root = doc(['mermaid', 'graph LR\n  A --> B']);
+    const [node] = nodes(root);
+    document.body.style.backgroundColor = 'rgb(255, 255, 255)';
+    await renderDiagrams(root);
+    expect(diagramBackground(node)).toBe('rgb(255, 255, 255)');
+
+    // The redraw in the new theme fails (the dark draw is the first Mermaid call).
+    mermaidRender.mockImplementationOnce(async () => {
+      throw new Error('boom');
+    });
+    document.documentElement.dataset.theme = 'dark';
+    document.body.style.backgroundColor = 'rgb(13, 17, 23)';
+    await renderDiagrams(root);
+    expect(node.classList.contains('diagram-error')).toBe(true);
+    expect(node.querySelector('svg')).toBeNull();
+    expect(diagramBackground(node)).toBeUndefined();
+  });
+});
+
+describe('a stale draw does not overwrite a newer redraw of the same diagram (#245)', () => {
+  afterEach(() => document.body.removeAttribute('style'));
+
+  /** Starts a light draw that stays pending, then switches to dark and lets that redraw finish first. */
+  async function lightDrawOvertakenByDark() {
+    const pending: { finish: (v: { svg: string }) => void; fail: (e: Error) => void } = { finish: () => {}, fail: () => {} };
+    mermaidRender.mockImplementationOnce(
+      () =>
+        new Promise((resolve, reject) => {
+          pending.finish = resolve;
+          pending.fail = reject;
+        }),
+    );
+    const { renderDiagrams, diagramBackground } = await import('../../src/core/diagrams');
+    const root = doc(['mermaid', 'graph LR\n  A --> B']);
+    const [node] = nodes(root);
+    document.body.style.backgroundColor = 'rgb(255, 255, 255)';
+    const stale = renderDiagrams(root);
+    await vi.waitFor(() => expect(mermaidRender).toHaveBeenCalledTimes(1));
+
+    document.documentElement.dataset.theme = 'dark';
+    document.body.style.backgroundColor = 'rgb(13, 17, 23)';
+    await renderDiagrams(root); // the redraw for the new theme lands first
+    expect(node.querySelector('.diagram-screen svg')?.getAttribute('data-theme')).toBe('dark');
+    return { pending, stale, node, diagramBackground };
+  }
+
+  it('drops a late svg from the old theme', async () => {
+    const { pending, stale, node, diagramBackground } = await lightDrawOvertakenByDark();
+    pending.finish({ svg: '<svg id="late" data-theme="light"></svg>' });
+    await stale;
+    expect(node.querySelector('#late')).toBeNull();
+    expect(node.querySelector('.diagram-screen svg')?.getAttribute('data-theme')).toBe('dark');
+    expect(diagramBackground(node)).toBe('rgb(13, 17, 23)');
+  });
+
+  it('drops a late failure from the old theme', async () => {
+    const { pending, stale, node, diagramBackground } = await lightDrawOvertakenByDark();
+    pending.fail(new Error('late boom'));
+    await stale;
+    expect(node.classList.contains('diagram-error')).toBe(false);
+    expect(node.querySelector('.diagram-screen svg')?.getAttribute('data-theme')).toBe('dark');
+    expect(diagramBackground(node)).toBe('rgb(13, 17, 23)');
+  });
+});
