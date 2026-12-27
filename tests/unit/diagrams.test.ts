@@ -333,3 +333,46 @@ describe('a stale draw does not overwrite a newer redraw of the same diagram (#2
     expect(diagramBackground(node)).toBe('rgb(13, 17, 23)');
   });
 });
+
+describe('an overtaken call leaves a diagram a newer call drew alone (#247)', () => {
+  afterEach(() => document.body.removeAttribute('style'));
+
+  it('does not draw the second diagram again after the theme changed during the first', async () => {
+    let finish: (v: { svg: string }) => void = () => {};
+    mermaidRender.mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)));
+    const { renderDiagrams } = await import('../../src/core/diagrams');
+    const root = doc(['mermaid', 'graph LR\n  A --> B'], ['mermaid', 'graph LR\n  C --> D']);
+    const [first, second] = nodes(root);
+    document.body.style.backgroundColor = 'rgb(255, 255, 255)';
+    const stale = renderDiagrams(root);
+    await vi.waitFor(() => expect(mermaidRender).toHaveBeenCalledTimes(1));
+
+    document.documentElement.dataset.theme = 'dark';
+    document.body.style.backgroundColor = 'rgb(13, 17, 23)';
+    await renderDiagrams(root); // both diagrams, dark
+    const shown = second.querySelector('.diagram-screen svg');
+    expect(shown?.getAttribute('data-theme')).toBe('dark');
+    const calls = mermaidRender.mock.calls.length;
+
+    finish({ svg: '<svg id="late" data-theme="light"></svg>' });
+    await stale;
+    // Not redrawn: the same svg element stays, and Mermaid was not asked again.
+    expect(second.querySelector('.diagram-screen svg')).toBe(shown);
+    expect(mermaidRender).toHaveBeenCalledTimes(calls);
+    expect(first.querySelector('#late')).toBeNull();
+  });
+
+  it('still draws a failed diagram again when retryFailed is given', async () => {
+    const { renderDiagrams } = await import('../../src/core/diagrams');
+    const root = doc(['mermaid', 'graph LR\n  A --> BROKEN']);
+    const [node] = nodes(root);
+    await renderDiagrams(root);
+    expect(node.classList.contains('diagram-error')).toBe(true);
+    const calls = mermaidRender.mock.calls.length;
+
+    await renderDiagrams(root); // same theme, no retry: left alone
+    expect(mermaidRender).toHaveBeenCalledTimes(calls);
+    await renderDiagrams(root, { retryFailed: true });
+    expect(mermaidRender.mock.calls.length).toBeGreaterThan(calls);
+  });
+});

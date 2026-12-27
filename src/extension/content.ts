@@ -380,6 +380,8 @@ async function main(): Promise<void> {
     // The theme may have changed while these were drawn off screen, where onThemeChange could not reach them: draw again
     // whatever is not in the shown theme (a no-op otherwise).
     void renderDiagrams(content).then(() => applyMediaSizes(content));
+    // Likewise the theme-specific images (#gh-…-mode-only, <picture>), which only the shown theme's version should show.
+    applyThemeImages(content);
     showMediaSizes(content, mediaDoc);
     sourceView.setSource(src);
     toc.render(items);

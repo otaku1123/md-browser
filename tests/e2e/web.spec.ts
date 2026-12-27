@@ -1131,6 +1131,37 @@ test('shows the images for the current theme (GitHub #gh-…-mode-only and <pict
   await expect.poll(() => pictureShows(page)).toBe('dark');
 });
 
+// #247: the same race for the theme-specific images: a theme change while a new file is drawn off
+// screen found nothing to re-apply them to, so they stayed in the old theme's version.
+test('shows the new theme\'s images when the theme changes while a newly opened file is being drawn', async ({ page }) => {
+  await page.emulateMedia({ colorScheme: 'light' });
+  await openSampleFolder(page);
+  await page.evaluate(async (md) => {
+    // A diagram type nothing else in the sample uses: Mermaid loads its code on first use.
+    const full = `${md}\n\n\`\`\`mermaid\npie title Pets\n  "Dogs" : 3\n  "Cats" : 2\n\`\`\`\n`;
+    await (window as unknown as { __writeFile(rel: string, text: string): Promise<void> }).__writeFile('docs/themed247.md', full);
+    window.dispatchEvent(new Event('focus'));
+  }, THEMED_MD);
+  let release: () => void = () => {};
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  let held = false;
+  await page.route('**/assets/*.js', async (route) => {
+    held = true;
+    await gate;
+    await route.continue();
+  });
+  await openFromSidebar(page, 'docs/themed247.md');
+  await expect.poll(() => held).toBe(true);
+  await page.locator('.font-settings-toggle').click();
+  await page.getByRole('radio', { name: 'Dark' }).first().check();
+  expect(await bodyBg(page)).toBe('rgb(13, 17, 23)');
+  release();
+  await expect(page.locator('.markdown-body h1')).toHaveText('Themed');
+  await expect(page.locator('img[alt="dark"]')).toBeVisible();
+  await expect(page.locator('img[alt="light"]')).toBeHidden();
+  await expect.poll(() => pictureShows(page)).toBe('dark');
+});
+
 test('keeps sequence diagram box colours readable in the dark theme', async ({ page }) => {
   await page.emulateMedia({ colorScheme: 'dark' });
   await openSampleFolder(page);
