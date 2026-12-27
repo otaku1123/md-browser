@@ -22,10 +22,8 @@ export function withTheme(source: string, theme: Theme): string {
 /** Source and theme of every diagram drawn so far, so a theme change can redraw it. */
 const drawn = new WeakMap<HTMLElement, { source: string; theme: Theme }>();
 
-/** Page colour at the moment each diagram's current svg was put in place (undefined if the theme moved on meanwhile). */
+/** Page colour at the moment each diagram's current svg started drawing, i.e. in the theme it was drawn for. */
 const shownBackground = new WeakMap<HTMLElement, string>();
-
-const pageColour = new Map<Theme, string>();
 
 /**
  * The page colour the diagram's svg was drawn for. The page changes colour at once on a theme
@@ -117,6 +115,9 @@ export async function renderDiagrams(root: ParentNode, opts: { retryFailed?: boo
   for (const node of nodes) {
     const source = drawn.get(node)?.source ?? node.querySelector('.diagram-source')?.textContent ?? '';
     const theme = currentTheme();
+    // Taken before any await: the page is in `theme` right now, so this is the colour the svg is drawn for
+    // even if the theme changes again while it is drawn.
+    const background = getComputedStyle(document.body).backgroundColor;
     drawn.set(node, { source, theme });
     const key = `${isPlantUml(node) ? 'plantuml' : 'mermaid'}\0${theme}\0${source}`;
     const cached = used.has(key) ? undefined : markupCache.get(key);
@@ -143,11 +144,7 @@ export async function renderDiagrams(root: ParentNode, opts: { retryFailed?: boo
         cacheMarkup(key, node.innerHTML);
       }
       node.classList.remove('diagram-error');
-      // The theme can change again while a draw is awaited; then this markup is already stale and a redraw follows.
-      if (currentTheme() === theme) pageColour.set(theme, getComputedStyle(document.body).backgroundColor);
-      const colour = pageColour.get(theme); // the colour last seen in that theme, if it is not shown now
-      if (colour !== undefined) shownBackground.set(node, colour);
-      else shownBackground.delete(node);
+      shownBackground.set(node, background);
       // Click or Enter opens it large (image-zoom.ts).
       node.tabIndex = 0;
       node.setAttribute('role', 'button');
@@ -159,6 +156,7 @@ export async function renderDiagrams(root: ParentNode, opts: { retryFailed?: boo
         document.getElementById(`d${stray}`)?.remove();
       }
       node.classList.add('diagram-error');
+      shownBackground.delete(node); // no svg any more, so no colour it was drawn for
       for (const attr of ['tabindex', 'role', 'aria-label']) node.removeAttribute(attr);
       const msg = document.createElement('div');
       msg.className = 'diagram-error-message';

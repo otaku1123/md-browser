@@ -244,4 +244,22 @@ describe('diagramBackground', () => {
     page('rgb(255, 255, 255)');
     expect(diagramBackground(node)).toBe('rgb(13, 17, 23)');
   });
+
+  it('is the colour from when the draw started, when the theme changes while the draw is awaited', async () => {
+    let finish: (v: { svg: string }) => void = () => {};
+    mermaidRender.mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)));
+    const { renderDiagrams, diagramBackground } = await import('../../src/core/diagrams');
+    const root = doc(['mermaid', 'graph LR\n  A --> B']);
+    const [node] = nodes(root);
+    page('rgb(255, 255, 255)');
+    const drawing = renderDiagrams(root);
+    await vi.waitFor(() => expect(mermaidRender).toHaveBeenCalledTimes(1));
+
+    // The page turns dark while the light svg is still being drawn.
+    document.documentElement.dataset.theme = 'dark';
+    page('rgb(13, 17, 23)');
+    finish({ svg: '<svg id="x"></svg>' });
+    await drawing;
+    expect(diagramBackground(node)).toBe('rgb(255, 255, 255)');
+  });
 });
