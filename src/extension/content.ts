@@ -377,6 +377,9 @@ async function main(): Promise<void> {
     renderError = null;
     const y = window.scrollY;
     content.replaceChildren(staging.content);
+    // The theme may have changed while these were drawn off screen, where onThemeChange could not reach them: draw again
+    // whatever is not in the shown theme (a no-op otherwise).
+    void renderDiagrams(content).then(() => applyMediaSizes(content));
     showMediaSizes(content, mediaDoc);
     sourceView.setSource(src);
     toc.render(items);

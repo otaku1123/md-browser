@@ -1034,6 +1034,38 @@ test('switches the theme from the display settings and redraws diagrams', async 
   await expect.poll(() => nodeFill(page)).toBe(LIGHT_NODE);
 });
 
+// #245: a file opened from the sidebar is drawn off screen first; a theme change during that draw
+// found no diagram in the page to redraw, and the new file kept the old theme's colours.
+test('redraws a newly opened file\'s diagrams when the theme changes while they are being drawn', async ({ page }) => {
+  await page.emulateMedia({ colorScheme: 'light' });
+  await openSampleFolder(page);
+  expect(await nodeFill(page)).toBe(LIGHT_NODE);
+  await page.evaluate(async () => {
+    // A diagram type nothing else in the sample uses: Mermaid loads its code on first use.
+    const md = '# Fresh\n\n```mermaid\npie title Pets\n  "Dogs" : 3\n  "Cats" : 2\n```\n';
+    await (window as unknown as { __writeFile(rel: string, text: string): Promise<void> }).__writeFile('docs/fresh245.md', md);
+    window.dispatchEvent(new Event('focus'));
+  });
+  // Hold that code back, so the draw is still under way while the theme is changed.
+  let release: () => void = () => {};
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  let held = false;
+  await page.route('**/assets/*.js', async (route) => {
+    held = true;
+    await gate;
+    await route.continue();
+  });
+  await openFromSidebar(page, 'docs/fresh245.md');
+  await expect.poll(() => held).toBe(true);
+  await page.locator('.font-settings-toggle').click();
+  await page.getByRole('radio', { name: 'Dark' }).first().check();
+  expect(await bodyBg(page)).toBe('rgb(13, 17, 23)');
+  release();
+  await expect(page.locator('.markdown-body h1')).toHaveText('Fresh');
+  // Drawn dark: the screen copy and the print copy (a light draw is a single plain svg).
+  await expect(page.locator('.diagram-mermaid .diagram-screen svg')).toHaveCount(1);
+});
+
 test('redraws diagrams when the OS theme changes after loading', async ({ page }) => {
   await page.emulateMedia({ colorScheme: 'light' });
   await openSampleFolder(page);

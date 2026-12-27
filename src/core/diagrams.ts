@@ -22,6 +22,12 @@ export function withTheme(source: string, theme: Theme): string {
 /** Source and theme of every diagram drawn so far, so a theme change can redraw it. */
 const drawn = new WeakMap<HTMLElement, { source: string; theme: Theme }>();
 
+/**
+ * Bumped each time a diagram starts drawing. A draw that finds a higher number after its awaits was
+ * overtaken by a newer one (a theme change, a retry) and drops its result instead of overwriting it.
+ */
+const generation = new WeakMap<HTMLElement, number>();
+
 /** Page colour at the moment each diagram's current svg started drawing, i.e. in the theme it was drawn for. */
 const shownBackground = new WeakMap<HTMLElement, string>();
 
@@ -119,6 +125,9 @@ export async function renderDiagrams(root: ParentNode, opts: { retryFailed?: boo
     // even if the theme changes again while it is drawn.
     const background = getComputedStyle(document.body).backgroundColor;
     drawn.set(node, { source, theme });
+    const gen = (generation.get(node) ?? 0) + 1;
+    generation.set(node, gen);
+    const overtaken = () => generation.get(node) !== gen;
     const key = `${isPlantUml(node) ? 'plantuml' : 'mermaid'}\0${theme}\0${source}`;
     const cached = used.has(key) ? undefined : markupCache.get(key);
     used.add(key);
@@ -129,9 +138,11 @@ export async function renderDiagrams(root: ParentNode, opts: { retryFailed?: boo
         cacheMarkup(key, cached); // mark as recently used
       } else {
         const svg = await draw(node, source, theme, id);
-        if (theme === 'dark') {
-          // Paper is white: keep a light-theme copy that only the print stylesheet shows.
-          const light = await draw(node, source, 'light', `${id}-print`);
+        if (overtaken()) continue; // no point drawing the print copy for a result nobody will show
+        // Paper is white: keep a light-theme copy that only the print stylesheet shows.
+        const light = theme === 'dark' ? await draw(node, source, 'light', `${id}-print`) : undefined;
+        if (overtaken()) continue;
+        if (light !== undefined) {
           node.innerHTML = `<div class="diagram-screen">${svg}</div><div class="diagram-print">${light}</div>`;
           // On the element, so the zoom view and SVG / PNG export (copies of it) keep it too.
           const screen = node.querySelector<SVGSVGElement>('.diagram-screen svg');
@@ -155,6 +166,7 @@ export async function renderDiagrams(root: ParentNode, opts: { retryFailed?: boo
         document.getElementById(stray)?.remove();
         document.getElementById(`d${stray}`)?.remove();
       }
+      if (overtaken()) continue; // a newer draw owns the node now: its result, not this failure, is what shows
       node.classList.add('diagram-error');
       shownBackground.delete(node); // no svg any more, so no colour it was drawn for
       for (const attr of ['tabindex', 'role', 'aria-label']) node.removeAttribute(attr);
