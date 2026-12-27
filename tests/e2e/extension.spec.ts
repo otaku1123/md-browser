@@ -973,16 +973,20 @@ test('redraws diagrams and themed images when the theme changes during the first
     await cdp.send('Fetch.continueRequest', { requestId: e.requestId }).catch(() => {});
   });
   await cdp.send('Fetch.enable', { patterns: [{ urlPattern: 'chrome-extension://*/assets/*.js' }] });
-  const loading = page.goto(fileUrl(workdir, 'docs/race247.md'));
-  await expect.poll(() => held.length).toBeGreaterThan(0);
-  // The OS theme turns dark while the diagram's code is held back.
-  await page.emulateMedia({ colorScheme: 'dark' });
-  await expect.poll(() => page.evaluate(() => matchMedia('(prefers-color-scheme: dark)').matches)).toBe(true);
-  release();
-  await loading;
-  await expect(page.locator('.markdown-body h1')).toHaveText('Race');
-  await expect(page.locator('img[alt="dark"]')).toBeVisible();
-  await expect(page.locator('img[alt="light"]')).toBeHidden();
-  // Drawn dark: a screen copy and a print copy.
-  await expect(page.locator('.diagram-mermaid .diagram-screen svg')).toHaveCount(1);
+  try {
+    const loading = page.goto(fileUrl(workdir, 'docs/race247.md'));
+    await expect.poll(() => held.length).toBeGreaterThan(0);
+    // The OS theme turns dark while the diagram's code is held back.
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await expect.poll(() => page.evaluate(() => matchMedia('(prefers-color-scheme: dark)').matches)).toBe(true);
+    release();
+    await loading;
+    await expect(page.locator('.markdown-body h1')).toHaveText('Race');
+    await expect(page.locator('img[alt="dark"]')).toBeVisible();
+    await expect(page.locator('img[alt="light"]')).toBeHidden();
+    // Drawn dark: a screen copy and a print copy.
+    await expect(page.locator('.diagram-mermaid .diagram-screen svg')).toHaveCount(1);
+  } finally {
+    release(); // a failed expectation must not leave the page's requests paused
+  }
 });
