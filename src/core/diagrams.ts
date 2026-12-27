@@ -138,6 +138,7 @@ export async function renderDiagrams(root: ParentNode, opts: { retryFailed?: boo
         cacheMarkup(key, cached); // mark as recently used
       } else {
         const svg = await draw(node, source, theme, id);
+        if (overtaken()) continue; // no point drawing the print copy for a result nobody will show
         // Paper is white: keep a light-theme copy that only the print stylesheet shows.
         const light = theme === 'dark' ? await draw(node, source, 'light', `${id}-print`) : undefined;
         if (overtaken()) continue;

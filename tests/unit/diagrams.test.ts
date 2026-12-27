@@ -264,7 +264,7 @@ describe('diagramBackground', () => {
   });
 });
 
-describe('forgets the shown background when a redraw fails (#243 review nit)', () => {
+describe('diagramBackground after a failed redraw', () => {
   afterEach(() => document.body.removeAttribute('style'));
 
   it('has no background once the diagram shows an error instead of an svg', async () => {
