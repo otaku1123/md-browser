@@ -111,14 +111,17 @@ async function draw(node: HTMLElement, source: string, theme: Theme, id: string)
 export async function renderDiagrams(root: ParentNode, opts: { retryFailed?: boolean } = {}): Promise<void> {
   // Drawn for this theme already: left alone, unless it failed and the caller knows something
   // changed (a library host was named) that may let it draw now.
-  const nodes = Array.from(root.querySelectorAll<HTMLElement>('.diagram-mermaid, .diagram-plantuml')).filter(
-    (node) => drawn.get(node)?.theme !== currentTheme() || (opts.retryFailed === true && node.classList.contains('diagram-error')),
-  );
+  const needsDraw = (node: HTMLElement) =>
+    drawn.get(node)?.theme !== currentTheme() || (opts.retryFailed === true && node.classList.contains('diagram-error'));
+  const nodes = Array.from(root.querySelectorAll<HTMLElement>('.diagram-mermaid, .diagram-plantuml')).filter(needsDraw);
   // Mermaid 13 SVGs have no <style> or <marker> to scope by id, but the svg's id (and `-title` /
   // `-desc` for an accTitle / accDescr, which aria-labelledby points at) is still in the markup, so
   // two copies of one cached entry in a document would repeat an id: a repeat of a key in this call draws fresh.
   const used = new Set<string>();
   for (const node of nodes) {
+    // The theme may have changed while an earlier diagram of this call was drawn, and a newer call
+    // may have drawn this one for it meanwhile: not again.
+    if (!needsDraw(node)) continue;
     const source = drawn.get(node)?.source ?? node.querySelector('.diagram-source')?.textContent ?? '';
     const theme = currentTheme();
     // Taken before any await: the page is in `theme` right now, so this is the colour the svg is drawn for

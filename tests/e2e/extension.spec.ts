@@ -943,3 +943,50 @@ test('shows an HTML document in the viewer with its scripts, isolated from the e
   await expect(frame.locator('#remote')).toHaveText('not run');
   expect(remoteRequested).toBe(false);
 });
+
+// #247: the first draw of a file page is off screen; a theme change during it found no diagram or
+// themed image in the page to redraw. page.route can't hold the extension's chunks back, but the
+// CDP Fetch domain sees (and can pause) their requests.
+test('redraws diagrams and themed images when the theme changes during the first draw of a file page', async ({ context, workdir }) => {
+  await fs.writeFile(
+    path.join(workdir, 'docs/race247.md'),
+    [
+      '# Race',
+      '![light](../img/diagram.svg#gh-light-mode-only)',
+      '![dark](../img/loading.gif#gh-dark-mode-only)',
+      '```mermaid\npie title Pets\n  "Dogs" : 3\n  "Cats" : 2\n```',
+    ].join('\n\n'),
+  );
+  const page = await context.newPage();
+  await page.emulateMedia({ colorScheme: 'light' });
+  const cdp = await context.newCDPSession(page);
+  const held: string[] = [];
+  let release: () => void = () => {};
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  cdp.on('Fetch.requestPaused', async (e) => {
+    // The page's own chunks are needed before anything is drawn: only what is requested once the
+    // toolbar is up (Mermaid, highlight languages) is held, which is while the first draw runs.
+    if ((await page.locator('.font-settings-toggle').count()) > 0) {
+      held.push(e.request.url);
+      await gate;
+    }
+    await cdp.send('Fetch.continueRequest', { requestId: e.requestId }).catch(() => {});
+  });
+  await cdp.send('Fetch.enable', { patterns: [{ urlPattern: 'chrome-extension://*/assets/*.js' }] });
+  try {
+    const loading = page.goto(fileUrl(workdir, 'docs/race247.md'));
+    await expect.poll(() => held.length).toBeGreaterThan(0);
+    // The OS theme turns dark while the diagram's code is held back.
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await expect.poll(() => page.evaluate(() => matchMedia('(prefers-color-scheme: dark)').matches)).toBe(true);
+    release();
+    await loading;
+    await expect(page.locator('.markdown-body h1')).toHaveText('Race');
+    await expect(page.locator('img[alt="dark"]')).toBeVisible();
+    await expect(page.locator('img[alt="light"]')).toBeHidden();
+    // Drawn dark: a screen copy and a print copy.
+    await expect(page.locator('.diagram-mermaid .diagram-screen svg')).toHaveCount(1);
+  } finally {
+    release(); // a failed expectation must not leave the page's requests paused
+  }
+});
